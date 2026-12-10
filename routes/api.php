@@ -5,6 +5,13 @@ use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
 use App\Http\Controllers\Api\Customer\MeController;
 use App\Http\Controllers\Api\Customer\StoreController as CustomerStoreController;
+use App\Http\Controllers\Api\Public\CategoryTreeController;
+use App\Http\Controllers\Api\Public\HomeController;
+use App\Http\Controllers\Api\Public\ProductPageController;
+use App\Http\Controllers\Api\Public\SearchController;
+use App\Http\Controllers\Api\Public\StoreDirectoryController;
+use App\Http\Controllers\Api\Public\StorefrontController;
+use App\Http\Controllers\Api\Public\VariantAvailabilityController;
 use App\Http\Controllers\Api\Vendor\BalanceController;
 use App\Http\Controllers\Api\Vendor\InventoryMovementController;
 use App\Http\Controllers\Api\Vendor\ProductController;
@@ -33,6 +40,17 @@ Route::middleware('bff')->group(function () {
         Route::post('register', [AuthController::class, 'register'])->name('register');
         Route::post('login', [AuthController::class, 'login'])->name('login');
     });
+});
+
+Route::middleware('bff')->name('public.')->group(function () {
+    Route::get('home', HomeController::class)->name('home');
+    Route::get('stores', StoreDirectoryController::class)->name('stores.index');
+    Route::get('stores/{slug}', [StorefrontController::class, 'show'])->name('stores.show');
+    Route::get('stores/{slug}/products', [StorefrontController::class, 'products'])->name('stores.products.index');
+    Route::get('stores/{slug}/products/{productSlug}', ProductPageController::class)->name('stores.products.show');
+    Route::get('categories', CategoryTreeController::class)->name('categories.index');
+    Route::get('search', SearchController::class)->middleware('throttle:search')->name('search');
+    Route::get('variants/availability', VariantAvailabilityController::class)->middleware('throttle:availability')->name('variants.availability');
 });
 
 // Customer: any logged-in user

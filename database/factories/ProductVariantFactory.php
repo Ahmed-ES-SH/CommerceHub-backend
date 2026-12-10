@@ -42,4 +42,26 @@ class ProductVariantFactory extends Factory
             'on_hand' => $onHand,
         ]);
     }
+
+    /**
+     * An archived variant, no longer sellable.
+     */
+    public function archived(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'status' => VariantStatus::Archived,
+        ]);
+    }
+
+    /**
+     * A variant with reserved units. on_hand is raised only when the DB check
+     * `reserved <= on_hand` needs it, so an existing stock level is kept.
+     */
+    public function withReserved(int $reserved): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'reserved' => $reserved,
+            'on_hand' => max((int) ($attributes['on_hand'] ?? 0), $reserved),
+        ]);
+    }
 }

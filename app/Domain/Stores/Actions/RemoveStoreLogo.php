@@ -32,9 +32,11 @@ class RemoveStoreLogo
             return $store->refresh();
         }
 
-        dispatch(new DeleteStoredObjects(ImageProcessor::logoPaths($oldKey)));
-        dispatch(RevalidateStorefront::forStore($store));
-        dispatch(RevalidateStorefront::forPlatformHome());
+        DB::afterCommit(function () use ($oldKey, $store): void {
+            dispatch(new DeleteStoredObjects(ImageProcessor::logoPaths($oldKey)));
+            dispatch(RevalidateStorefront::forStore($store));
+            dispatch(RevalidateStorefront::forPlatformHome());
+        });
 
         return $store->refresh();
     }

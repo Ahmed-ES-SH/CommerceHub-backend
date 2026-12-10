@@ -27,4 +27,18 @@ class StorePageFactory extends Factory
             'schema_version' => 1,
         ];
     }
+
+    /**
+     * A published page: the given sections are both the draft and the published copy.
+     *
+     * @param  array<int, array<string, mixed>>  $sections
+     */
+    public function published(array $sections): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'draft_sections' => $sections,
+            'published_sections' => $sections,
+            'published_at' => now(),
+        ]);
+    }
 }

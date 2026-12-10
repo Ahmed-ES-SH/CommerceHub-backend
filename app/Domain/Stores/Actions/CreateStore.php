@@ -3,12 +3,14 @@
 namespace App\Domain\Stores\Actions;
 
 use App\Domain\Identity\Models\User;
+use App\Domain\StorePages\Models\StorePage;
 use App\Domain\Stores\Enums\StoreActorType;
 use App\Domain\Stores\Models\Store;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Opens a user's one store (US-STORE-01): inserts it with the column-default `pending` status and
@@ -39,6 +41,27 @@ class CreateStore
                 ]);
 
                 $this->changeStoreStatus->recordCreation($store, StoreActorType::Vendor, $owner);
+
+                $sections = [
+                    [
+                        'id' => (string) Str::uuid(),
+                        'type' => 'hero',
+                        'props' => ['heading' => $store->name],
+                    ],
+                    [
+                        'id' => (string) Str::uuid(),
+                        'type' => 'featured_products',
+                        'props' => ['heading' => 'Featured products', 'product_ids' => []],
+                    ],
+                ];
+
+                StorePage::query()->create([
+                    'store_id' => $store->id,
+                    'draft_sections' => $sections,
+                    'published_sections' => $sections,
+                    'schema_version' => 1,
+                    'published_at' => now(),
+                ]);
 
                 return $store->refresh();
             });

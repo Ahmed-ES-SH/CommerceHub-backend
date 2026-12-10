@@ -1,0 +1,26 @@
+<?php
+
+namespace App\Http\Controllers\Api\Public;
+
+use App\Domain\Catalog\Queries\FindPublicStore;
+use App\Domain\Catalog\Queries\StoreProducts;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Public\StoreProductsRequest;
+use App\Http\Resources\ProductCardResource;
+use App\Http\Resources\StorefrontResource;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+
+class StorefrontController extends Controller
+{
+    public function show(string $slug, FindPublicStore $findPublicStore): StorefrontResource
+    {
+        return new StorefrontResource($findPublicStore->handle($slug)->load('page'));
+    }
+
+    public function products(StoreProductsRequest $request, string $slug, FindPublicStore $findPublicStore, StoreProducts $storeProducts): AnonymousResourceCollection
+    {
+        $store = $findPublicStore->handle($slug);
+
+        return ProductCardResource::collection($storeProducts->handle($store, $request->validated('category')));
+    }
+}

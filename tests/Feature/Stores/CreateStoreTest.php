@@ -1,9 +1,11 @@
 <?php
 
 use App\Domain\Identity\Models\User;
+use App\Domain\StorePages\Models\StorePage;
 use App\Domain\Stores\Models\Store;
 use App\Domain\Stores\Models\StoreStatusChange;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 
 beforeEach(function () {
     Carbon::setTestNow('2026-12-09 12:00:00');
@@ -25,6 +27,31 @@ describe('US-STORE-01 FR-006 create store', function () {
         expect($change->to_status->value)->toBe('pending');
         expect($change->actor_type->value)->toBe('vendor');
         expect($change->actor_id)->toBe($owner->id);
+    });
+
+    it('creates the US4 FR-017 default published landing page', function () {
+        $owner = User::factory()->create();
+
+        $this->actingAs($owner)->postJson('/api/stores', ['name' => 'Ada Shop', 'slug' => 'ada-shop'])->assertCreated();
+
+        $store = Store::query()->where('owner_id', $owner->id)->firstOrFail();
+        $page = StorePage::query()->where('store_id', $store->id)->sole();
+        expect($page->schema_version)->toBe(1)
+            ->and($page->published_at)->not->toBeNull()
+            ->and($page->draft_sections)->toBe($page->published_sections)
+            ->and($page->draft_sections)->toHaveCount(2);
+
+        $sections = $page->draft_sections;
+        expect($sections[0]['type'])->toBe('hero')
+            ->and($sections[0]['props'])->toBe(['heading' => 'Ada Shop'])
+            ->and($sections[1]['type'])->toBe('featured_products')
+            ->and($sections[1]['props'])->toBe(['heading' => 'Featured products', 'product_ids' => []]);
+
+        $sectionIds = array_column($sections, 'id');
+        expect($sectionIds)->toHaveCount(2)
+            ->and($sectionIds[0])->not->toBe($sectionIds[1])
+            ->and(Str::isUuid($sectionIds[0]))->toBeTrue()
+            ->and(Str::isUuid($sectionIds[1]))->toBeTrue();
     });
 
     it('allows only one store per owner', function () {

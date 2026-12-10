@@ -63,6 +63,16 @@ class StoreFactory extends Factory
         return $this->active();
     }
 
+    /**
+     * A sandbox copy of the store: never listed to shoppers, whatever its status.
+     */
+    public function sandbox(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'is_sandbox' => true,
+        ]);
+    }
+
     private function reviewedAs(StoreStatus $status): static
     {
         return $this->state(fn (array $attributes) => [

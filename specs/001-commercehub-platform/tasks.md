@@ -250,19 +250,19 @@ store's products are absent; a price change triggers one `store:{id}` revalidati
 
 ### Tests for User Story 4 ⚠️
 
-- [ ] T100 [P] [US4] Write `tests/Feature/Catalog/SearchTest.php`: only `active` products of sellable, non-sandbox stores; each result has `store {slug, name}`; ordered by similarity; `q` shorter than 2 `422`; throttle `search` (AC1, FR-015)
-- [ ] T101 [P] [US4] Write `tests/Feature/Catalog/StorefrontReadTest.php`: `GET /api/home` featured only `approved` newest first (≤ 12) and directory of sellable stores with logo or initials (AC2); store page returns `published_sections` and theme; unsellable or suspended store `404 STORE_UNAVAILABLE` with `{store: {slug, name}}`; product page omits stock; archived products and variants absent; category tree is two levels of active categories
-- [ ] T102 [P] [US4] Write `tests/Feature/Catalog/AvailabilityTest.php`: `available = on_hand − reserved`; `purchasable` false when archived or store unsellable; > 50 ids `422`; throttle `availability` (AC4, NFR-PERF-2)
-- [ ] T103 [P] [US4] Write `tests/Feature/Catalog/RevalidationWiringTest.php` with `Queue::fake()`: product price/status/archive, variant, image, logo and store status changes dispatch `RevalidateStorefront` for that store only, after commit; nothing is dispatched when the transaction rolls back (AC3, FR-016, NFR-TEN-5)
+- [X] T100 [P] [US4] Write `tests/Feature/Catalog/SearchTest.php`: only `active` products of sellable, non-sandbox stores; each result has `store {slug, name}`; ordered by similarity; `q` shorter than 2 `422`; throttle `search` (AC1, FR-015)
+- [X] T101 [P] [US4] Write `tests/Feature/Catalog/StorefrontReadTest.php`: `GET /api/home` featured only `approved` newest first (≤ 12) and directory of sellable stores with logo or initials (AC2); store page returns `published_sections` and theme; unsellable or suspended store `404 STORE_UNAVAILABLE` with `{store: {slug, name}}`; product page omits stock; archived products and variants absent; category tree is two levels of active categories
+- [X] T102 [P] [US4] Write `tests/Feature/Catalog/AvailabilityTest.php`: `available = on_hand − reserved`; `purchasable` false when archived or store unsellable; > 50 ids `422`; throttle `availability` (AC4, NFR-PERF-2)
+- [X] T103 [P] [US4] Write `tests/Feature/Catalog/RevalidationWiringTest.php` with `Queue::fake()`: product price/status/archive, variant, image, logo and store status changes dispatch `RevalidateStorefront` for that store only, after commit; nothing is dispatched when the transaction rolls back (AC3, FR-016, NFR-TEN-5)
 
 ### Implementation for User Story 4
 
-- [ ] T104 [P] [US4] Implement `app/Domain/Catalog/Queries/SearchProducts.php` (ILIKE + `similarity()` on `products_name_trgm_index`, `Store::sellable()`, paginated; research R16)
-- [ ] T105 [P] [US4] Implement `app/Domain/Catalog/Queries/VariantAvailability.php` and `app/Http/Controllers/Api/Public/VariantAvailabilityController.php`
-- [ ] T106 [US4] Implement `app/Http/Resources/{StoreCardResource,ProductCardResource,ProductPageResource,StorefrontResource}.php` per [contracts/public.md](contracts/public.md) (initials derived from the store name)
-- [ ] T107 [US4] Implement `app/Http/Controllers/Api/Public/{HomeController,StoreDirectoryController,StorefrontController,ProductPageController,CategoryTreeController,SearchController}.php`; unsellable store → `ApiException(STORE_UNAVAILABLE)` with the store summary in `details`; register public routes with their throttles
-- [ ] T108 [US4] Create the default landing page when a store is created: extend `app/Domain/Stores/Actions/CreateStore.php` to insert a `StorePage` with a default `hero` + `featured_products` section in both `data-model.md` `StorePage.draft_sections` and `StorePage.published_sections` (FR-017)
-- [ ] T109 [US4] Dispatch `RevalidateStorefront::forStore()` after commit from the catalog actions in `app/Domain/Catalog/Actions/` (T094–T096), `ChangeStoreStatus`, `UpdateStoreLogo`/`RemoveStoreLogo`; `forPlatformHome()` on store status changes, so T103 passes
+- [X] T104 [P] [US4] Implement `app/Domain/Catalog/Queries/SearchProducts.php` (ILIKE + `similarity()` on `products_name_trgm_index`, `Store::sellable()`, paginated; research R16)
+- [X] T105 [P] [US4] Implement `app/Domain/Catalog/Queries/VariantAvailability.php` and `app/Http/Controllers/Api/Public/VariantAvailabilityController.php`
+- [X] T106 [US4] Implement `app/Http/Resources/{StoreCardResource,ProductCardResource,ProductPageResource,StorefrontResource}.php` per [contracts/public.md](contracts/public.md) (initials derived from the store name)
+- [X] T107 [US4] Implement `app/Http/Controllers/Api/Public/{HomeController,StoreDirectoryController,StorefrontController,ProductPageController,CategoryTreeController,SearchController}.php`; unsellable store → `ApiException(STORE_UNAVAILABLE)` with the store summary in `details`; register public routes with their throttles
+- [X] T108 [US4] Create the default landing page when a store is created: extend `app/Domain/Stores/Actions/CreateStore.php` to insert a `StorePage` with a default `hero` + `featured_products` section in both `data-model.md` `StorePage.draft_sections` and `StorePage.published_sections` (FR-017)
+- [X] T109 [US4] Dispatch `RevalidateStorefront::forStore()` after commit from the catalog actions in `app/Domain/Catalog/Actions/` (T094–T096), `ChangeStoreStatus`, `UpdateStoreLogo`/`RemoveStoreLogo`; `forPlatformHome()` on store status changes, so T103 passes
 
 **Checkpoint**: quickstart scenario 5 passes in tests; T100–T103 green.
 

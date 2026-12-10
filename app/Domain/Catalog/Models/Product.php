@@ -4,10 +4,13 @@ namespace App\Domain\Catalog\Models;
 
 use App\Domain\Catalog\Enums\FeaturedStatus;
 use App\Domain\Catalog\Enums\ProductStatus;
+use App\Domain\Catalog\Enums\VariantStatus;
 use App\Domain\Stores\Models\Store;
 use Database\Factories\ProductFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -38,6 +41,37 @@ class Product extends Model
             'featured_at' => 'datetime',
             'archived_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Products visible in public listings.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function publiclyListed(Builder $query): void
+    {
+        $query->where('status', ProductStatus::Active)
+            ->whereHas('store', fn (Builder $storeQuery) => $storeQuery->sellable());
+    }
+
+    /**
+     * Eager-loads the relations used by public product cards.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function withCardRelations(Builder $query): void
+    {
+        $query->with([
+            'store:id,slug,name,description,logo_object_key',
+            'variants' => fn (HasMany $variantQuery) => $variantQuery
+                ->where('status', VariantStatus::Active)
+                ->orderBy('position'),
+            'images' => fn (HasMany $imageQuery) => $imageQuery
+                ->orderBy('sort_order')
+                ->orderBy('id'),
+        ]);
     }
 
     /**
