@@ -42,12 +42,14 @@ class UpdateStoreLogo
             throw $exception;
         }
 
-        if ($oldKey !== null) {
-            dispatch(new DeleteStoredObjects(ImageProcessor::logoPaths($oldKey)));
-        }
+        DB::afterCommit(function () use ($oldKey, $store): void {
+            if ($oldKey !== null) {
+                dispatch(new DeleteStoredObjects(ImageProcessor::logoPaths($oldKey)));
+            }
 
-        dispatch(RevalidateStorefront::forStore($store));
-        dispatch(RevalidateStorefront::forPlatformHome());
+            dispatch(RevalidateStorefront::forStore($store));
+            dispatch(RevalidateStorefront::forPlatformHome());
+        });
 
         return $store->refresh();
     }

@@ -135,8 +135,10 @@ class ChangeStoreStatus
     private function revalidateIfNeeded(Store $store, StoreStatus $from, StoreStatus $to): void
     {
         if ($from === StoreStatus::Active || $to === StoreStatus::Active) {
-            dispatch(RevalidateStorefront::forStore($store));
-            dispatch(RevalidateStorefront::forPlatformHome());
+            DB::afterCommit(function () use ($store): void {
+                dispatch(RevalidateStorefront::forStore($store));
+                dispatch(RevalidateStorefront::forPlatformHome());
+            });
         }
     }
 }

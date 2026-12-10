@@ -4,6 +4,7 @@ namespace App\Domain\Stores\Actions;
 
 use App\Domain\Stores\Models\Store;
 use App\Support\Jobs\RevalidateStorefront;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Updates public store details and revalidates affected storefront pages when they change.
@@ -19,8 +20,10 @@ class UpdateStoreDetails
 
         if ($store->isDirty(['name', 'description'])) {
             $store->save();
-            dispatch(RevalidateStorefront::forStore($store));
-            dispatch(RevalidateStorefront::forPlatformHome());
+            DB::afterCommit(function () use ($store): void {
+                dispatch(RevalidateStorefront::forStore($store));
+                dispatch(RevalidateStorefront::forPlatformHome());
+            });
         }
 
         return $store->refresh();
