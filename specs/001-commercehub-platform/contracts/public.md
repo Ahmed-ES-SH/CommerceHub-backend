@@ -1,0 +1,58 @@
+# Public API (no authentication)
+
+Called by Next.js Server Components (ISR pages) and the BFF. Only sellable stores
+(`Store::canSell()`) and `active` products appear; anything else returns `404 NOT_FOUND`
+(or the store-unavailable shape below).
+
+## Catalog and storefront
+
+| Method & path | Purpose | Response `data` | Errors | IDs |
+|---|---|---|---|---|
+| `GET /api/home` | Platform home payload | `{ featured: Product[] (≤12, by featured_at desc), stores: StoreCard[] (≤12) }` | — | US-DISC-02 |
+| `GET /api/stores` | Store directory, paginated | `StoreCard[]`: `id, slug, name, description, logo (urls or null), initials` | — | US-DISC-02 |
+| `GET /api/stores/{slug}` | Store landing page | `{ store: StoreCard + theme, page: { sections: published_sections, published_at } }` | `404 STORE_UNAVAILABLE` with `{ store: { slug, name } }` when suspended/unsellable (frontend shows "Store unavailable") | FR-SP-1, FR-ST-4 |
+| `GET /api/stores/{slug}/products` | Store product list, paginated, `?category=` | `ProductCard[]` | as above | US-DISC-03 |
+| `GET /api/stores/{slug}/products/{productSlug}` | Product page (no stock) | `{ id, slug, name, description, category, images[], variants: [{ id, sku, attributes, price_cents, compare_at_price_cents, position }], store: StoreCard }` | `404` | US-DISC-03 |
+| `GET /api/categories` | Category tree (2 levels, active) | `[{ id, slug, name, children: [...] }]` | — | FR-CA-3 |
+| `GET /api/search?q=&page=` | Global search, `q` ≥ 2 chars, throttle `search` | `ProductCard[]` each with `store: { slug, name }` | `422` short query | US-DISC-01 |
+| `GET /api/variants/availability?ids=1,2,3` | Live stock (≤ 50 ids), throttle `availability` | `[{ variant_id, available, purchasable }]` (`available = on_hand − reserved`; `purchasable` false if archived or store unsellable) | `422` | NFR-PERF-2 |
+
+`ProductCard` = `{ id, slug, name, price_from_cents, compare_at_from_cents, image (urls|null),
+store: { slug, name } }`. Prices exclude tax; the frontend shows "excl. tax".
+
+## Cart preview (guest)
+
+| Method & path | Purpose | Request | Response | IDs |
+|---|---|---|---|---|
+| `POST /api/cart/preview` | Price and group a guest cart; throttle `cart-preview` | `{ items: [{ variant_id, quantity }] }` (≤ 50 lines, quantity 1–10) | `CartGroups` (below) | US-CART-01 |
+
+```json
+{
+  "data": {
+    "stores": [
+      {
+        "store": { "id": 1, "slug": "acme", "name": "Acme", "can_sell": true },
+        "items": [
+          { "variant_id": 10, "product_name": "Hoodie", "variant_label": "Red / M",
+            "quantity": 2, "unit_price_cents": 2500, "available": 8, "image": { "urls": {} } }
+        ],
+        "subtotal_cents": 5000
+      }
+    ],
+    "adjustments": [ { "variant_id": 10, "type": "quantity_reduced", "from": 12, "to": 10 } ],
+    "item_count": 2
+  }
+}
+```
+
+Unknown or archived variants appear only in `adjustments` (`removed_unavailable`); groups for
+stores that cannot sell are returned with `can_sell: false` so the cart page can show
+"store unavailable".
+
+## Newsletter (P1)
+
+| Method & path | Purpose | Request | Response | Errors | IDs |
+|---|---|---|---|---|---|
+| `POST /api/stores/{slug}/newsletter` | Subscribe; throttle `newsletter`; optional auth sets `user_id` | `{ email, consent: true, website: "" }` (`website` = honeypot) | Always `202 { "data": { "status": "accepted" } }` (also for duplicates and honeypot hits) | `404 STORE_UNAVAILABLE`, `422` (consent/email) | US-NEWS-01 |
+| `GET /api/newsletter/unsubscribe?store=&email=&signature=` | Validate signed link for the confirmation page | — | `200 { data: { store: { name }, email } }` | `403 FORBIDDEN` invalid signature | US-NEWS-02 |
+| `POST /api/newsletter/unsubscribe?store=&email=&signature=` | Unsubscribe | — | `200 { data: { status: "unsubscribed" } }` (also for unknown/already unsubscribed) | `403` invalid signature | US-NEWS-02 |

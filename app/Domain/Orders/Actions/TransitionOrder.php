@@ -1,0 +1,155 @@
+<?php
+
+namespace App\Domain\Orders\Actions;
+
+use App\Domain\Orders\Data\OrderTransition;
+use App\Domain\Orders\Enums\FulfillmentStatus;
+use App\Domain\Orders\Enums\OrderStatus;
+use App\Domain\Orders\Enums\OrderStatusAxis;
+use App\Domain\Orders\Enums\PaymentStatus;
+use App\Domain\Orders\Models\Order;
+use App\Domain\Orders\Models\OrderStatusChange;
+use App\Support\ApiException;
+use App\Support\ErrorCode;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The only way an order's status axes change (FR-029, research R8). Locks the order, checks each
+ * requested change against its state machine, sets the timestamps schema v5 needs, and writes one
+ * `order_status_history` row per axis that changed, all in one transaction. An axis already at
+ * the requested value is left alone.
+ */
+class TransitionOrder
+{
+    /**
+     * Timestamp column stamped when an axis reaches a value.
+     *
+     * @var array<string, string>
+     */
+    private const array TimestampFor = [
+        'status:expired' => 'expired_at',
+        'status:cancelled' => 'cancelled_at',
+        'payment_status:paid' => 'paid_at',
+        'payment_status:refund_pending' => 'refund_requested_at',
+        'payment_status:refunded' => 'refunded_at',
+        'fulfillment_status:shipped' => 'shipped_at',
+        'fulfillment_status:delivered' => 'delivered_at',
+    ];
+
+    /**
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    public function handle(Order $order, OrderTransition $transition): Order
+    {
+        DB::transaction(function () use ($order, $transition) {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $changes = $this->changesFor($locked, $transition);
+
+            if ($changes === []) {
+                return;
+            }
+
+            $this->apply($locked, $changes);
+            $this->recordHistory($locked, $changes, $transition);
+        });
+
+        return $order->refresh();
+    }
+
+    /**
+     * @return list<array{OrderStatusAxis, OrderStatus|PaymentStatus|FulfillmentStatus, OrderStatus|PaymentStatus|FulfillmentStatus}>
+     *
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    private function changesFor(Order $order, OrderTransition $transition): array
+    {
+        return array_values(array_filter([
+            $this->change($order, OrderStatusAxis::Status, $order->status, $transition->status),
+            $this->change($order, OrderStatusAxis::PaymentStatus, $order->payment_status, $transition->paymentStatus),
+            $this->change($order, OrderStatusAxis::FulfillmentStatus, $order->fulfillment_status, $transition->fulfillmentStatus),
+        ]));
+    }
+
+    /**
+     * @return array{OrderStatusAxis, OrderStatus|PaymentStatus|FulfillmentStatus, OrderStatus|PaymentStatus|FulfillmentStatus}|null
+     *
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    private function change(
+        Order $order,
+        OrderStatusAxis $axis,
+        OrderStatus|PaymentStatus|FulfillmentStatus $from,
+        OrderStatus|PaymentStatus|FulfillmentStatus|null $to,
+    ): ?array {
+        if ($to === null || $to === $from) {
+            return null;
+        }
+
+        if (! $from->canTransitionTo($to)) {
+            throw $this->illegal($order, "{$axis->value} cannot move from {$from->value} to {$to->value}");
+        }
+
+        return [$axis, $from, $to];
+    }
+
+    /**
+     * @param  list<array{OrderStatusAxis, mixed, OrderStatus|PaymentStatus|FulfillmentStatus}>  $changes
+     *
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    private function apply(Order $order, array $changes): void
+    {
+        foreach ($changes as [$axis, , $to]) {
+            $order->{$axis->value} = $to;
+            $timestampColumn = self::TimestampFor["{$axis->value}:{$to->value}"] ?? null;
+
+            if ($timestampColumn !== null) {
+                $order->{$timestampColumn} = now();
+            }
+        }
+
+        $this->guardFulfillment($order, $changes);
+        $order->save();
+    }
+
+    /**
+     * Fulfillment moves only on a confirmed order (spec §10.1).
+     *
+     * @param  list<array{OrderStatusAxis, mixed, mixed}>  $changes
+     *
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    private function guardFulfillment(Order $order, array $changes): void
+    {
+        $isFulfillmentChanging = in_array(OrderStatusAxis::FulfillmentStatus, array_column($changes, 0), true);
+
+        if ($isFulfillmentChanging && $order->status !== OrderStatus::Confirmed) {
+            throw $this->illegal($order, 'fulfillment can only change on a confirmed order');
+        }
+    }
+
+    /**
+     * @param  list<array{OrderStatusAxis, OrderStatus|PaymentStatus|FulfillmentStatus, OrderStatus|PaymentStatus|FulfillmentStatus}>  $changes
+     */
+    private function recordHistory(Order $order, array $changes, OrderTransition $transition): void
+    {
+        foreach ($changes as [$axis, $from, $to]) {
+            OrderStatusChange::query()->create([
+                'order_id' => $order->id,
+                'axis' => $axis,
+                'from_value' => $from->value,
+                'to_value' => $to->value,
+                'actor_type' => $transition->actorType,
+                'actor_id' => $transition->actorType->isAutomated() ? null : $transition->actorId,
+                'reason' => $transition->reason,
+                'payment_event_id' => $transition->paymentEvent?->id,
+                'metadata' => $transition->metadata,
+            ]);
+        }
+    }
+
+    private function illegal(Order $order, string $reason): ApiException
+    {
+        return new ApiException(ErrorCode::IllegalTransition, "Order {$order->number}: {$reason}.");
+    }
+}

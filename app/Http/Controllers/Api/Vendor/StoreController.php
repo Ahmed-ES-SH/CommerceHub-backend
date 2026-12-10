@@ -1,0 +1,42 @@
+<?php
+
+namespace App\Http\Controllers\Api\Vendor;
+
+use App\Domain\Stores\Actions\ResubmitStore;
+use App\Domain\Stores\Actions\UpdateStoreDetails;
+use App\Domain\Stores\Models\Store;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Vendor\UpdateStoreRequest;
+use App\Http\Resources\StoreStatusChangeResource;
+use App\Http\Resources\VendorStoreResource;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Gate;
+
+/** Handles the authenticated vendor's store details and status history. */
+class StoreController extends Controller
+{
+    public function show(Store $store): VendorStoreResource
+    {
+        return new VendorStoreResource($store);
+    }
+
+    public function update(UpdateStoreRequest $request, Store $store, UpdateStoreDetails $updateStoreDetails): VendorStoreResource
+    {
+        Gate::authorize('update', $store);
+
+        return new VendorStoreResource($updateStoreDetails->handle($store, $request->validated()));
+    }
+
+    public function resubmit(Store $store, ResubmitStore $resubmitStore, Request $request): VendorStoreResource
+    {
+        Gate::authorize('resubmit', $store);
+
+        return new VendorStoreResource($resubmitStore->handle($store, $request->user()));
+    }
+
+    public function history(Store $store): AnonymousResourceCollection
+    {
+        return StoreStatusChangeResource::collection($store->statusChanges()->orderByDesc('created_at')->orderByDesc('id')->get());
+    }
+}

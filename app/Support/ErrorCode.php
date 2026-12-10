@@ -1,0 +1,45 @@
+<?php
+
+namespace App\Support;
+
+/**
+ * Stable error codes of the unified API error format (contracts/README.md §Error shape, FR-043).
+ * A new code is added to the contract first, then here; codes are never invented ad hoc.
+ */
+enum ErrorCode: string
+{
+    case Unauthenticated = 'UNAUTHENTICATED';
+    case Forbidden = 'FORBIDDEN';
+    case DemoReadOnly = 'DEMO_READ_ONLY';
+    case DemoRestricted = 'DEMO_RESTRICTED';
+    case StoreNotWritable = 'STORE_NOT_WRITABLE';
+    case NotFound = 'NOT_FOUND';
+    case StoreUnavailable = 'STORE_UNAVAILABLE';
+    case OrderAlreadyPaid = 'ORDER_ALREADY_PAID';
+    case OrderNotCancellable = 'ORDER_NOT_CANCELLABLE';
+    case IllegalTransition = 'ILLEGAL_TRANSITION';
+    case InsufficientBalance = 'INSUFFICIENT_BALANCE';
+    case ValidationFailed = 'VALIDATION_FAILED';
+    case InsufficientStock = 'INSUFFICIENT_STOCK';
+    case CartEmpty = 'CART_EMPTY';
+    case CouponInvalid = 'COUPON_INVALID';
+    case CouponAlreadyUsed = 'COUPON_ALREADY_USED';
+    case StoreAlreadyExists = 'STORE_ALREADY_EXISTS';
+    case TooManyRequests = 'TOO_MANY_REQUESTS';
+    case ResubmitLimitReached = 'RESUBMIT_LIMIT_REACHED';
+    case PaymentProviderUnavailable = 'PAYMENT_PROVIDER_UNAVAILABLE';
+
+    public function httpStatus(): int
+    {
+        return match ($this) {
+            self::Unauthenticated => 401,
+            self::Forbidden, self::DemoReadOnly, self::DemoRestricted, self::StoreNotWritable => 403,
+            self::NotFound, self::StoreUnavailable => 404,
+            self::OrderAlreadyPaid, self::OrderNotCancellable, self::IllegalTransition => 409,
+            self::ValidationFailed, self::InsufficientStock, self::InsufficientBalance, self::CartEmpty, self::CouponInvalid,
+            self::CouponAlreadyUsed, self::StoreAlreadyExists => 422,
+            self::TooManyRequests, self::ResubmitLimitReached => 429,
+            self::PaymentProviderUnavailable => 502,
+        };
+    }
+}

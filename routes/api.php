@@ -1,0 +1,61 @@
+<?php
+
+use App\Http\Controllers\Api\Admin\StoreReviewController;
+use App\Http\Controllers\Api\Customer\AuthController;
+use App\Http\Controllers\Api\Customer\MeController;
+use App\Http\Controllers\Api\Customer\StoreController as CustomerStoreController;
+use App\Http\Controllers\Api\Vendor\BalanceController;
+use App\Http\Controllers\Api\Vendor\StoreController as VendorStoreController;
+use App\Http\Controllers\Api\Vendor\StoreLogoController;
+use App\Http\Controllers\Api\Webhooks\StripeWebhookController;
+use Illuminate\Support\Facades\Route;
+
+/*
+|--------------------------------------------------------------------------
+| API routes (contracts/README.md §Base and groups)
+|--------------------------------------------------------------------------
+|
+| Public, customer, vendor and admin routes are called only by the Next.js BFF and pass through
+| TrustBffClient first. Vendor routes never take a store id: EnsureVendor binds the user's store.
+| Stripe webhooks are verified by signature and never go through the BFF middleware.
+|
+*/
+
+// Public
+Route::middleware('bff')->group(function () {
+    Route::middleware('throttle:auth')->prefix('auth')->name('auth.')->group(function () {
+        Route::post('register', [AuthController::class, 'register'])->name('register');
+        Route::post('login', [AuthController::class, 'login'])->name('login');
+    });
+});
+
+// Customer: any logged-in user
+Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(function () {
+    Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
+    Route::get('me', MeController::class)->name('me');
+    Route::post('stores', [CustomerStoreController::class, 'store'])->middleware('throttle:store-registration')->name('stores.store');
+
+    // Vendor: the user's own store; mutations blocked while suspended
+    Route::middleware(['vendor', 'store.writable'])->prefix('vendor')->name('vendor.')->group(function () {
+        Route::get('store', [VendorStoreController::class, 'show'])->name('store.show');
+        Route::patch('store', [VendorStoreController::class, 'update'])->name('store.update');
+        Route::post('store/logo', [StoreLogoController::class, 'update'])->name('store.logo.update');
+        Route::delete('store/logo', [StoreLogoController::class, 'destroy'])->name('store.logo.destroy');
+        Route::post('store/resubmit', [VendorStoreController::class, 'resubmit'])->name('store.resubmit');
+        Route::get('store/history', [VendorStoreController::class, 'history'])->name('store.history');
+        Route::get('balance', [BalanceController::class, 'balance'])->name('balance');
+        Route::get('ledger', [BalanceController::class, 'ledger'])->name('ledger');
+        Route::get('payouts', [BalanceController::class, 'payouts'])->name('payouts');
+    });
+
+    // Admin: platform admins only
+    Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
+        Route::post('stores/{store}/approve', [StoreReviewController::class, 'approve'])->whereNumber('store')->name('stores.approve');
+        Route::post('stores/{store}/reject', [StoreReviewController::class, 'reject'])->whereNumber('store')->name('stores.reject');
+    });
+});
+
+// Integrations: Stripe webhooks (signature verification only)
+Route::prefix('webhooks/stripe')->name('webhooks.stripe.')->group(function () {
+    Route::post('/', StripeWebhookController::class)->name('platform');
+});

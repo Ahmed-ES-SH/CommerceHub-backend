@@ -1,0 +1,301 @@
+# Data Model: CommerceHub Backend
+
+The column-level definition is `docs/CommerceHub-schema-v6.sql` and is **not repeated here**. This
+file maps each table to its owning module and model, and lists the invariants, validation rules
+and state machines the application must enforce on top of (or in step with) the database.
+
+Conventions: money is `*_cents` (bigint, USD); rates are `*_bps`; timestamps are `timestamptz`.
+"DB" = enforced by schema v6; "App" = enforced in Form Requests/Actions; both are required where
+listed (constitution IV). The Priority column below uses PRD numbering (P0 = MVP); spec.md and
+tasks.md call the same items P1 and P2.
+
+## Module ownership
+
+| Table | Model | Module | Priority |
+|---|---|---|---|
+| `users` | `User` | Identity | P0 |
+| `stores` | `Store` | Stores | P0 |
+| `store_status_history` | `StoreStatusChange` | Stores | P0 |
+| `store_pages` | `StorePage` | StorePages | P0 render / P1 builder |
+| `categories` | `Category` | Catalog | P0 |
+| `products` | `Product` | Catalog | P0 |
+| `product_variants` | `ProductVariant` | Catalog (stock writes: Inventory) | P0 |
+| `product_images` | `ProductImage` | Catalog | P0 |
+| `inventory_movements` | `InventoryMovement` | Inventory | P0 |
+| `cart_items` | `CartItem` | Cart | P0 |
+| `coupons` | `Coupon` | Coupons | P1 |
+| `orders` | `Order` | Orders (created by Checkout) | P0 |
+| `order_items` | `OrderItem` | Orders | P0 |
+| `order_status_history` | `OrderStatusChange` | Orders | P0 |
+| `payment_events` | `PaymentEvent` | Payments | P0 |
+| `vendor_ledger_entries` | `VendorLedgerEntry` | Ledger | P0 |
+| `vendor_payouts` | `VendorPayout` | Ledger | P0 |
+| `admin_alerts` | `AdminAlert` | Alerts | P0 |
+| `store_newsletter_subscribers` | `NewsletterSubscriber` | Newsletter | P1 |
+| `user_addresses` | `UserAddress` | Identity | P2 (model only) |
+| `sandbox_sessions` | `SandboxSession` | Demo | P2 (model only) |
+
+## Entities
+
+### User (Identity)
+
+- Roles are derived, never stored in a roles table: customer = any user; vendor = has `store`;
+  admin = `is_platform_admin`.
+- **Rules**: email trimmed and lower-cased before save (DB CHECK `email = lower(email)`); password
+  hashed; `demo_role` only when `is_demo` (DB `users_demo_role_flag_check`); one user per demo role
+  (DB `users_demo_role_unique`).
+- **Relations**: `hasOne Store` (via `owner_id`), `hasMany CartItem`, `hasMany Order`,
+  `hasMany UserAddress` (P2).
+
+### Store (Stores)
+
+- **Fields of note**: `slug` (`^[a-z0-9]+(-[a-z0-9]+)*$`, unique), `status`, `rejection_reason`,
+  `submitted_at`, `reviewed_at`, `reviewed_by`, `logo_object_key`, `theme` (`primary_color`,
+  `font`), `is_demo`, `is_sandbox`. No payment-provider fields: every payment goes to the platform
+  account and the store's money is its ledger (schema v6, owner decision 2026-12-09).
+- **Rules**: one store per owner (DB unique `owner_id`; App returns `422 STORE_ALREADY_EXISTS`);
+  rejected requires reason (DB); non-pending requires `reviewed_at` (DB); theme color `#RRGGBB` (DB) and font key in `config('commerce.fonts')` (App; the frontend owns the font list and the backend mirrors
+  its keys).
+- **Sellability**: `Store::canSell(): bool` = `status === Active`.
+  Query scope `sellable()` mirrors it for lists (uses `stores_sellable_index`) and excludes
+  `is_sandbox`. These two are the only places the rule is written.
+- **Writable**: `Store::isWritable()` = `status !== Suspended`; `EnsureStoreWritable` blocks vendor
+  mutations except fulfillment updates when false (`403 STORE_NOT_WRITABLE`).
+
+#### Store status machine (`StoreStatus`)
+
+| From | To | Actor | Side effects (after commit) |
+|---|---|---|---|
+| `null` | `pending` | vendor (create) / system (seed) | — |
+| `pending` | `active` | admin | revalidate home + store; approval email (P1) |
+| `pending` | `rejected` | admin (reason required) | rejection email (P1) |
+| `rejected` | `pending` | vendor (resubmit; max 3 per 24 h counted from history) | `submitted_at = now()` |
+| `active` | `suspended` | admin (reason) | expire pending orders (`STORE_SUSPENDED`), revalidate |
+| `suspended` | `active` | admin | revalidate |
+
+All changes go through `Stores\Actions\ChangeStoreStatus`, which updates `stores` and inserts one
+`store_status_history` row in one transaction. DB `store_status_history_transition_check` rejects
+any other pair.
+
+### StorePage (StorePages)
+
+- `draft_sections` and `published_sections`: ordered arrays of `{ id: uuid, type, props }`.
+  `schema_version` starts at 1. Publish copies draft → published and sets `published_at`.
+- **Section types and props** (App validation per type; Zod mirror in the frontend):
+
+| Type | Props (all text plain, escaped on render) |
+|---|---|
+| `hero` | `heading` (≤120, required), `subheading` (≤240), `cta_label` (≤40), `cta_href` (relative path or `/s/{slug}/…`), `image_key` (optional product image key of this store) |
+| `featured_products` | `heading` (≤120), `product_ids` (1–12 ids, active products of this store) |
+| `categories_grid` | `heading` (≤120), `category_ids` (1–12 global category ids) |
+| `banner` | `text` (≤200, required), `cta_label` (≤40), `cta_href` (relative) |
+| `text_image` | `heading` (≤120), `body` (≤2000, required), `image_key` (optional), `image_side` (`left`/`right`) |
+| `faq` | `heading` (≤120), `items` (1–20 × `{question ≤200, answer ≤1000}`) |
+| `newsletter_cta` | `heading` (≤120), `body` (≤500), `button_label` (≤40) |
+
+- **Rules**: max 20 sections; unknown `type` rejected; no field accepts HTML; ids in props must
+  belong to the vendor's store (tenant check).
+
+### Category (Catalog)
+
+- Two levels via generated `level`/`parent_level` and composite FK (DB rejects a third level).
+- Products attach only to active level-2 categories (see Product).
+- `slug` unique; `(parent_id, name)` unique with `NULLS NOT DISTINCT`. Admin-only writes.
+
+### Product (Catalog)
+
+- **Fields**: `store_id`, `category_id`, `name`, `slug` (unique per store), `description`, `status`
+  (`draft`/`active`/`archived`), `featured_status` (`none`/`nominated`/`approved`/`rejected`),
+  `featured_nominated_at`, `featured_at`, `featured_reviewed_by`, `archived_at`.
+- **Rules**: `archived_at` set iff archived (DB); approved featured requires `featured_at` (DB);
+  delete allowed only if no `order_items` reference any variant, otherwise archive (App; DB
+  `ON DELETE RESTRICT` on `order_items_variant_foreign` backs it).
+- **Category** (`Product.category_id`): must be an active level-2 category (App only; owner decision
+  2026-12-09). Schema v6, like v5, has a plain FK, so the database does not check the
+  level; see plan.md Complexity Tracking.
+- **Featured flow**: vendor `none|rejected → nominated`; admin `nominated → approved|rejected`;
+  admin direct `any → approved`; admin `approved → none` (unfeature). Moderation revalidates
+  `featured`.
+
+### ProductVariant (Catalog / Inventory)
+
+- **Fields**: `sku` (unique per store), `attributes` (object), `options_signature`, `price_cents`,
+  `compare_at_price_cents`, `on_hand`, `reserved`, `status` (`active`/`archived`), `position`.
+- **Rules**: every product has ≥ 1 variant (App: create product with its variants in one
+  transaction; block archiving the last active variant of an active product); simple product =
+  `attributes = {}` and `options_signature = ''` (DB); signature = keys sorted, lower-cased
+  `key:value` joined by `|` (App builds it, DB unique per product); `compare_at > price` (DB);
+  `0 ≤ reserved ≤ on_hand` (DB). `on_hand` and `reserved` are written only by Inventory actions.
+- **Availability** = `on_hand − reserved` for active variants of active products in sellable stores.
+
+### ProductImage (Catalog)
+
+- Base `object_key` `products/{store_id}/{uuid}`; files `{key}_{400|800|1600}.webp`. `variant_id`
+  always `NULL` in MVP (not accepted by the API). Resource exposes `urls` built from the images
+  disk URL (`R2_PUBLIC_BASE_URL` on R2, the `public` disk locally), plus `width`, `height`,
+  `alt_text`, `sort_order`.
+- **Sources**: vendor uploads, and for seed/demo data free Unsplash photo URLs that the seeder
+  downloads and processes into the same key shape (never stored as URLs; research R11).
+
+### InventoryMovement (Inventory)
+
+| Type | `on_hand_delta` | `reserved_delta` | `order_id` | Trigger |
+|---|---|---|---|---|
+| `reserve` | 0 | +qty | required | order created |
+| `commit` | −qty | −qty | required | payment confirmed |
+| `release` | 0 | −qty | required | order expired / `AMOUNT_MISMATCH` |
+| `restock` | +qty | 0 | required | paid order cancelled |
+| `adjustment` | ≠ 0 | 0 | null | vendor stock change (with `note`) |
+
+Exactly once per `(order_id, variant_id, type)` (DB partial unique). `on_hand_after`,
+`reserved_after` record the resulting values.
+
+### CartItem (Cart)
+
+- `UNIQUE (user_id, variant_id)`, `quantity` 1–10 (DB), `store_id` must match the variant's store
+  (composite FK). Upserts on merge. Cleared only on commit, only for the ordered store's variants.
+- **Merge rules** (App): sum duplicates, cap at availability and at 10, drop archived/unavailable
+  variants and unsellable stores; report `adjustments[]` with types `quantity_reduced`,
+  `removed_unavailable`, `removed_store_unavailable`.
+
+### Coupon (Coupons)
+
+- `code` upper-case `^[A-Z0-9_-]{3,40}$`, unique per store; `fixed` (`amount_cents > 0`) or
+  `percentage` (`percent_bps` 1–10000); optional `min_subtotal_cents`, `starts_at`/`expires_at`,
+  `usage_limit`, `is_active`; `used_count ≤ usage_limit` (DB).
+- **Eligibility** (App): active, inside window, subtotal ≥ min, `used_count < usage_limit`, no
+  non-expired order of this user with this coupon (DB `orders_coupon_once_per_customer` backs it).
+- **Consume**: `UPDATE … SET used_count = used_count + 1 WHERE id = ? AND (usage_limit IS NULL OR
+  used_count < usage_limit)` inside the checkout transaction. **Release**: decrement on every
+  `expired` ending only; never after payment.
+
+### Order (Orders)
+
+- Totals per spec §8.2 (see research R10), snapshotted with `tax_rate_bps`, `platform_fee_bps`,
+  `coupon_code`, `shipping_address` (`recipient_name`, `line1`, `city`, `postal_code`, `country`
+  required; `line2`, `state`, `phone` optional). `number` generated by the DB (`CH-000123`).
+- **Checkout fields**: `cart_hash`, `reserved_until`, `stripe_checkout_session_id`, `checkout_url`.
+- **Payment fields**: `stripe_payment_intent_id`, `stripe_charge_id`, `stripe_refund_id`,
+  `refund_failure_reason`, timestamps. `platform_fee_cents` is the platform's share of the order;
+  the rest is the vendor's (see VendorLedgerEntry).
+- **DB invariants**: total equation, discount ≤ subtotal, fee ≤ taxable, coupon snapshot pairing,
+  axes consistency, fulfillment only when confirmed, pending requires `reserved_until`, paid
+  timestamps, one pending per `(user, store)`, coupon once per customer (non-expired), status
+  trigger.
+
+#### Order status axis (`OrderStatus`)
+
+| From | To | Actor | Reason |
+|---|---|---|---|
+| `null` | `pending_payment` | customer | — |
+| `pending_payment` | `confirmed` | stripe | — |
+| `pending_payment` | `expired` | stripe / system / customer | `SESSION_EXPIRED`, `ASYNC_PAYMENT_FAILED`, `CUSTOMER_ABANDONED`, `STORE_SUSPENDED` |
+| `pending_payment` | `cancelled` | system | `AMOUNT_MISMATCH` only |
+| `confirmed` | `cancelled` | customer / vendor / admin | `CUSTOMER_CANCELLED`, `VENDOR_CANCELLED`, `ADMIN_CANCELLED` |
+
+`expired` and `cancelled` are terminal. Mirrors the DB trigger exactly (unit-tested matrix).
+
+#### Payment status axis (`PaymentStatus`)
+
+`unpaid → paid | failed`; `paid → refund_pending`; `refund_pending → refunded | refund_failed`;
+`failed → paid` only inside the auto-refund path. Allowed `(status, payment_status)` pairs follow
+`orders_axes_consistency_check`.
+
+#### Fulfillment axis (`FulfillmentStatus`)
+
+`unfulfilled → processing → shipped → delivered`, forward only, only when `status = confirmed`;
+sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
+
+#### Flows (transaction boundaries)
+
+| Flow | Before transaction | In one transaction | After commit |
+|---|---|---|---|
+| Start checkout | load cart, compute hash; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url; on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
+| Abandon | Stripe expire session (409 `ORDER_ALREADY_PAID` if complete) | release stock, release coupon, `expired`/`CUSTOMER_ABANDONED`, history | revalidate nothing |
+| Session completed (pending, amount OK) | — | lock order, commit stock, `confirmed`/`paid`, clear cart rows, history with `payment_event_id` | confirmation email (P1) |
+| Session completed (pending, amount mismatch) | — | lock, release stock, `cancelled`, `paid → refund_pending`, history (`AMOUNT_MISMATCH`); coupon stays consumed (released only on `expired`, FR-035) | refund job, alert `auto_refund_amount_mismatch` |
+| Session completed (order expired) | — | lock, `paid → refund_pending` (status stays `expired`), history (`ORDER_NOT_PAYABLE`) | refund job, alert `auto_refund_order_not_payable` |
+| Session expired / async failed | — | release stock, release coupon, `expired` with reason | — |
+| Store suspended | Stripe expire each pending session (queued job per order) | per order: release, release coupon, `expired`/`STORE_SUSPENDED` | revalidate |
+| Cancel paid order (P1) | — | `cancelled`, `refund_pending`, restock, history (role reason) | refund job (`refund-order-{id}`), email |
+| Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`) | alert `refund_failed` on failure; email on success |
+
+### OrderItem (Orders)
+
+Snapshots `product_name`, `variant_label`, `sku`, `unit_price_cents`, `quantity` (1–10),
+`line_total_cents = unit_price × quantity` (DB). One row per variant per order (DB unique).
+
+### OrderStatusChange (Orders)
+
+`axis`, `from_value`, `to_value`, `actor_type` (`customer|vendor|admin|system|stripe`),
+`actor_id` (null for `system`/`stripe`, DB), `reason`, `payment_event_id`, `metadata`. Status-axis
+rows must be legal transitions (DB).
+
+### PaymentEvent (Payments)
+
+`stripe_event_id` unique; one webhook endpoint, snapshot payloads only; `livemode` must be false
+(DB); resolved refs (`object_type`, `object_id`, `order_id`, `store_id`); `payload`; `outcome`
+(`processed`/`ignored`/`failed`) with `processed_at` required for the first two (DB); `attempts`;
+`error` (no secrets).
+
+### VendorLedgerEntry, VendorPayout (Ledger)
+
+A store's balance is an append-only ledger; nothing updates or deletes an entry. The vendor's share
+of an order is `grand_total_cents − platform_fee_cents`.
+
+| `type` | `amount_cents` | Written by | `available_at` |
+|---|---|---|---|
+| `sale_credit` | `+` vendor share | the payment handler that confirms the order (US1), same transaction | `paid_at + vendor_funds_hold_days` |
+| `refund_debit` | `−` the order's `sale_credit` amount | the refund-succeeded handler (US5/US9), only when the order has a `sale_credit` | the later of now and the credit's `available_at` |
+| `payout_debit` | `−` payout amount | `RecordVendorPayout` (admin, US6), with its `vendor_payouts` row | now |
+
+- **DB**: sign by type (`vendor_ledger_entries_sign_check`); `sale_credit`/`refund_debit` carry an
+  `order_id` and `payout_debit` a `payout_id`, never both (`vendor_ledger_entries_reference_check`);
+  at most one entry per `(order_id, type)` (`vendor_ledger_entries_order_once`) and per payout
+  (`vendor_ledger_entries_payout_once`), so a replayed webhook cannot credit or debit twice; order
+  and payout FKs are composite with `store_id` (tenant isolation).
+- **Balance** (`Ledger\Queries\StoreBalance`): `available` = sum of entries with
+  `available_at ≤ now`; `pending` = sum of the rest. Both are computed, never stored.
+- **Payout** (App): `RecordVendorPayout` locks the store row, recomputes `available`, refuses
+  `amount_cents > available` with `422 INSUFFICIENT_BALANCE`, then writes the `vendor_payouts` row
+  (`amount_cents > 0`, optional `reference` and `note`, `paid_by`, `paid_at`) and its
+  `payout_debit` in one transaction. Money is not sent anywhere: the payout records a transfer made
+  outside the platform.
+- A late payment on an expired order never confirms it, so it gets no `sale_credit` and its
+  automatic refund writes no `refund_debit`.
+
+### AdminAlert (Alerts)
+
+Types: `refund_failed`, `auto_refund_amount_mismatch`, `auto_refund_order_not_payable` (order
+required, DB), `webhook_processing_failed` (order optional). One open alert per `(type, order_id)`
+(DB partial unique); raised with `insertOrIgnore` after commit. `message` ≤ 500 chars, no secrets.
+Resolve sets `resolved_at`, `resolved_by`, `resolution_note`.
+
+### NewsletterSubscriber (Newsletter)
+
+`UNIQUE (store_id, email)`, email lower-case (DB). Subscribe upserts (clears `unsubscribed_at`);
+unsubscribe sets `unsubscribed_at`. Active = `unsubscribed_at IS NULL`. `user_id` set when the
+subscriber was logged in.
+
+### UserAddress, SandboxSession (P2)
+
+Models and factories only; no endpoints in this plan's P0/P1 scope.
+
+## Configuration values (`config/commerce.php`)
+
+| Key | Value | Source |
+|---|---|---|
+| `tax_bps` | 1400 | spec §8.1 |
+| `shipping_cents` | 1500 | spec §8.1 |
+| `free_shipping_threshold_cents` | 30000 | spec §8.1 |
+| `platform_fee_bps` | 500 | spec §8.1 |
+| `cart_max_quantity` | 10 | spec §7.2 |
+| `checkout_session_minutes` | 30 | spec §9.4 |
+| `checkout_reuse_min_minutes_left` | 5 | spec §10.3 |
+| `store_resubmit_limit` | 3 per 24 h | OQ-9 default |
+| `vendor_funds_hold_days` | 7 | owner decision 2026-12-09 |
+| `fonts` | font keys from the frontend's font registry, read from `COMMERCE_FONTS` (comma-separated); the frontend owns the list (owner decision 2026-12-09) | spec §5.2 |
+| `image.product_sizes` | 400, 800, 1600 | spec §6.1 |
+| `image.logo_sizes` | 128, 512 | OQ-6 default |
+| `image.max_kb` | 5120 products, 2048 logos | spec §6.1, OQ-6 |
+| `image.disk` | `env('IMAGES_DISK', 'r2')`; `public` in local development | research R11 |

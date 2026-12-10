@@ -1,0 +1,74 @@
+<?php
+
+namespace App\Domain\Catalog\Models;
+
+use App\Domain\Catalog\Enums\FeaturedStatus;
+use App\Domain\Catalog\Enums\ProductStatus;
+use App\Domain\Stores\Models\Store;
+use Database\Factories\ProductFactory;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * A store's product (data-model.md §Product). Every product has at least one variant.
+ */
+#[UseFactory(ProductFactory::class)]
+#[Fillable([
+    'store_id', 'category_id', 'name', 'slug', 'description', 'status', 'featured_status',
+    'featured_nominated_at', 'featured_at', 'featured_reviewed_by', 'archived_at',
+])]
+class Product extends Model
+{
+    /** @use HasFactory<ProductFactory> */
+    use HasFactory;
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'status' => ProductStatus::class,
+            'featured_status' => FeaturedStatus::class,
+            'featured_nominated_at' => 'datetime',
+            'featured_at' => 'datetime',
+            'archived_at' => 'datetime',
+        ];
+    }
+
+    /**
+     * @return BelongsTo<Store, $this>
+     */
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
+    }
+
+    /**
+     * @return BelongsTo<Category, $this>
+     */
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(Category::class);
+    }
+
+    /**
+     * @return HasMany<ProductVariant, $this>
+     */
+    public function variants(): HasMany
+    {
+        return $this->hasMany(ProductVariant::class)->orderBy('position');
+    }
+
+    /**
+     * @return HasMany<ProductImage, $this>
+     */
+    public function images(): HasMany
+    {
+        return $this->hasMany(ProductImage::class)->orderBy('sort_order');
+    }
+}

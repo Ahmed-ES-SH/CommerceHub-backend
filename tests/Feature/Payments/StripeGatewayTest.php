@@ -1,0 +1,151 @@
+<?php
+
+use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Data\CheckoutSessionRequest;
+use App\Domain\Payments\Data\ExpireSessionRequest;
+use App\Domain\Payments\Data\RefundRequest;
+use App\Domain\Payments\Exceptions\InvalidWebhookEvent;
+use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
+use App\Domain\Payments\StripeGateway;
+use Illuminate\Support\Facades\Date;
+use Stripe\ApiRequestor;
+use Stripe\HttpClient\ClientInterface;
+
+/*
+ * StripeGateway is the only class that talks to Stripe (FR-028, FR-034, research R6). Stripe is
+ * faked at its HTTP client, so these tests see exactly what would go over the wire.
+ */
+
+/**
+ * Records every Stripe API request and answers with a canned status and JSON body.
+ */
+function fakeStripeHttpClient(int $status = 200, array $body = ['id' => 'obj_test']): object
+{
+    $client = new class implements ClientInterface
+    {
+        /** @var list<array{method: string, url: string, headers: array<string, string>, params: array<string, mixed>}> */
+        public array $requests = [];
+
+        public int $status = 200;
+
+        public array $body = [];
+
+        public function request($method, $absUrl, $headers, $params, $hasFile, $apiMode = 'v1', $maxNetworkRetries = null)
+        {
+            $headerMap = [];
+            foreach ($headers as $header) {
+                [$name, $value] = explode(': ', $header, 2);
+                $headerMap[$name] = $value;
+            }
+
+            $this->requests[] = ['method' => $method, 'url' => $absUrl, 'headers' => $headerMap, 'params' => $params];
+
+            return [json_encode($this->body), $this->status, []];
+        }
+    };
+
+    $client->status = $status;
+    $client->body = $body;
+    ApiRequestor::setHttpClient($client);
+
+    return $client;
+}
+
+beforeEach(function () {
+    config([
+        'services.stripe.secret' => 'sk_test_fake',
+        'services.stripe.payment_method_configuration' => 'pmc_test_123',
+        'services.stripe.webhook_secret' => 'whsec_platform',
+        'commerce.checkout_return_url' => 'https://shop.test/orders/{number}/return',
+    ]);
+});
+
+afterEach(function () {
+    ApiRequestor::setHttpClient(null);
+});
+
+describe('FR-028 outbound Stripe writes', function () {
+    it('creates a platform Checkout Session for the order total with its idempotency key', function () {
+        Date::setTestNow('2026-12-09 12:00:00');
+        $order = Order::factory()->create();
+        $stripe = fakeStripeHttpClient(body: ['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.test/cs_test_1']);
+
+        $session = app(StripeGateway::class)->createCheckoutSession(CheckoutSessionRequest::forOrder($order));
+
+        expect($session)->toBe(['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.test/cs_test_1']);
+
+        $request = $stripe->requests[0];
+        expect($request['url'])->toEndWith('/v1/checkout/sessions')
+            ->and($request['headers']['Idempotency-Key'])->toBe("checkout-order-{$order->id}")
+            ->and($request['params'])->toMatchArray([
+                'mode' => 'payment',
+                'client_reference_id' => $order->number,
+                'metadata' => ['order_id' => (string) $order->id],
+                'payment_method_configuration' => 'pmc_test_123',
+                'expires_at' => now()->addMinutes(30)->getTimestamp(),
+                'success_url' => "https://shop.test/orders/{$order->number}/return",
+                'payment_intent_data' => ['metadata' => ['order_id' => (string) $order->id]],
+            ])
+            ->and($request['params']['payment_intent_data'])->not->toHaveKey('application_fee_amount')
+            ->and($request['params']['payment_intent_data'])->not->toHaveKey('transfer_data')
+            ->and($request['params']['line_items'][0]['price_data']['unit_amount'])->toBe($order->grand_total_cents)
+            ->and($request['params']['line_items'][0]['price_data']['currency'])->toBe('usd');
+    });
+
+    it('expires a Checkout Session with its idempotency key', function () {
+        $order = Order::factory()->create(['stripe_checkout_session_id' => 'cs_test_9']);
+        $stripe = fakeStripeHttpClient();
+
+        app(StripeGateway::class)->expireCheckoutSession(ExpireSessionRequest::forOrder($order));
+
+        expect($stripe->requests[0]['url'])->toEndWith('/v1/checkout/sessions/cs_test_9/expire')
+            ->and($stripe->requests[0]['headers']['Idempotency-Key'])->toBe("expire-session-{$order->id}");
+    });
+
+    it('refunds the full payment on the platform account', function () {
+        $order = Order::factory()->paid()->create(['stripe_payment_intent_id' => 'pi_test_7']);
+        $stripe = fakeStripeHttpClient(body: ['id' => 're_test_1']);
+
+        $refundId = app(StripeGateway::class)->createRefund(RefundRequest::forOrder($order));
+
+        expect($refundId)->toBe('re_test_1')
+            ->and($stripe->requests[0]['headers']['Idempotency-Key'])->toBe("refund-order-{$order->id}")
+            ->and($stripe->requests[0]['params'])->toMatchArray([
+                'payment_intent' => 'pi_test_7',
+                'metadata' => ['order_id' => (string) $order->id],
+            ]);
+    });
+
+    it('turns a Stripe API error into PAYMENT_PROVIDER_UNAVAILABLE', function () {
+        $order = Order::factory()->create();
+        fakeStripeHttpClient(500, ['error' => ['type' => 'api_error', 'message' => 'Stripe is down']]);
+
+        app(StripeGateway::class)->createCheckoutSession(CheckoutSessionRequest::forOrder($order));
+    })->throws(PaymentProviderUnavailable::class);
+});
+
+describe('FR-034 inbound webhook verification', function () {
+    it('accepts an event signed with the platform webhook secret', function () {
+        $secret = 'whsec_platform';
+        $payload = json_encode(['id' => 'evt_1', 'object' => 'event', 'type' => 'checkout.session.completed', 'livemode' => false, 'data' => ['object' => []]]);
+
+        $event = app(StripeGateway::class)->constructEvent($payload, stripeSignature($payload, $secret));
+
+        expect($event->id)->toBe('evt_1');
+    });
+
+    it('rejects a bad signature', function (string $signingSecret) {
+        $payload = json_encode(['id' => 'evt_1', 'object' => 'event', 'type' => 'x', 'data' => ['object' => []]]);
+
+        app(StripeGateway::class)->constructEvent($payload, stripeSignature($payload, $signingSecret));
+    })->with([
+        'forged secret' => ['whsec_forged'],
+    ])->throws(InvalidWebhookEvent::class);
+
+    it('rejects every event while the platform webhook secret is not configured', function () {
+        config(['services.stripe.webhook_secret' => null]);
+        $payload = json_encode(['id' => 'evt_1', 'object' => 'event', 'type' => 'x', 'data' => ['object' => []]]);
+
+        app(StripeGateway::class)->constructEvent($payload, stripeSignature($payload, ''));
+    })->throws(InvalidWebhookEvent::class);
+});

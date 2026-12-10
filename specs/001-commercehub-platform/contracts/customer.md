@@ -1,0 +1,45 @@
+# Customer API (authentication and any logged-in user)
+
+## Auth (called only by Next.js route handlers; throttle `auth`)
+
+| Method & path | Request | Response | Errors | IDs |
+|---|---|---|---|---|
+| `POST /api/auth/register` | `{ name, email, password, password_confirmation }` | `201 { data: { token, expires_at, user: Me } }` — the BFF stores `token` in the httpOnly cookie and **never forwards it to the browser** | `422` | US-AUTH-01 |
+| `POST /api/auth/login` | `{ email, password }` | `200` same shape | `422 VALIDATION_FAILED` (generic "credentials invalid") | US-AUTH-01 |
+| `POST /api/auth/logout` | — | `204`; current token deleted | `401` | US-AUTH-01 AC2 |
+| `GET /api/me` | — | `Me` | `401` | US-AUTH-02 |
+| `PATCH /api/me` | `{ name?, email?, password?, current_password? }` | `Me` | `403 DEMO_RESTRICTED` for email/password on demo users | US-DEMO-03 |
+
+`Me` = `{ id, name, email, is_platform_admin, is_demo, demo_role, store: { id, slug, name,
+status, can_sell, rejection_reason } | null }`.
+
+Tokens expire after 7 days. The redirect-target rule (US-AUTH-03) is enforced in the frontend;
+the API has no redirect parameter.
+
+## Cart (database cart)
+
+| Method & path | Request | Response | Errors | IDs |
+|---|---|---|---|---|
+| `GET /api/cart` | — | `CartGroups` (see [public.md](public.md)) | — | US-CART-03 |
+| `POST /api/cart/merge` | `{ items: [{ variant_id, quantity }] }` (guest `localStorage`) | `CartGroups` with `adjustments` | `422` | US-CART-02 |
+| `PUT /api/cart/items/{variantId}` | `{ quantity }` (1–10; capped at availability) | `CartGroups` | `404`, `422` | US-CART-03 |
+| `DELETE /api/cart/items/{variantId}` | — | `CartGroups` | — | US-CART-03 |
+
+## Checkout and orders
+
+| Method & path | Request | Response | Errors | IDs |
+|---|---|---|---|---|
+| `GET /api/checkout/{storeSlug}/quote?coupon=` | — | `{ store, items, totals: { subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }, coupon: { code, applied, below_free_shipping_notice } \| null }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 COUPON_*` | US-CHK-01 AC5 |
+| `POST /api/checkout/{storeSlug}` | `{ shipping_address: { recipient_name, line1, line2?, city, state?, postal_code, country (ISO-2), phone? }, coupon_code? }` | `201` (new) or `200` (reused) `{ data: { order_id, number, checkout_url, reserved_until, reused: bool } }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 INSUFFICIENT_STOCK` (`details.variant_ids`), `422 COUPON_*`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-01, US-CHK-02, FR-CO-1..3 |
+| `GET /api/orders/{number}/status` | — | `{ number, status, payment_status, fulfillment_status }` (return page polls this; never confirms anything) | `404` (other user's order) | US-CHK-03 AC1 |
+| `POST /api/orders/{number}/abandon` | — | `200 OrderDetail` (`expired`) | `409 ORDER_ALREADY_PAID`, `409 ILLEGAL_TRANSITION` | US-CHK-04 AC2 |
+| `GET /api/orders` (P1) | `?page=` | `OrderSummary[]` newest first across stores | — | US-ORD-04 |
+| `GET /api/orders/{number}` | — | `OrderDetail` | `404` | US-ORD-04 |
+| `POST /api/orders/{number}/cancel` (P1) | — | `200 OrderDetail` (`cancelled` / `refund_pending`) | `409 ORDER_NOT_CANCELLABLE` | US-ORD-03 |
+
+`OrderSummary` = `{ number, store: { slug, name }, created_at, grand_total_cents, status,
+payment_status, fulfillment_status }`. `OrderDetail` adds `items[]` (snapshots), all totals,
+`coupon_code`, `shipping_address`, and `history[]` (`axis, from, to, actor_type, reason, at`).
+
+Order lookups use the order `number` and are scoped to the authenticated user; another user's
+number returns `404`.
