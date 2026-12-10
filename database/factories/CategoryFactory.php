@@ -40,4 +40,14 @@ class CategoryFactory extends Factory
             'parent_id' => Category::factory(),
         ]);
     }
+
+    /**
+     * An inactive category, to which products may not attach.
+     */
+    public function inactive(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'is_active' => false,
+        ]);
+    }
 }
