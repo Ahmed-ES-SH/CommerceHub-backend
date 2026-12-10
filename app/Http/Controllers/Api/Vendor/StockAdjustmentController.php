@@ -9,8 +9,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Vendor\StockAdjustmentRequest;
 use App\Http\Resources\VariantResource;
 use App\Support\Jobs\RevalidateStorefront;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Support\Facades\Gate;
 
+#[Group('Vendor', weight: 3)]
 class StockAdjustmentController extends Controller
 {
     public function store(StockAdjustmentRequest $request, int $variantId, Store $store, AdjustStock $adjustStock): VariantResource

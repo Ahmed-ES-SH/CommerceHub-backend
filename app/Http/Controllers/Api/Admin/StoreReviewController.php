@@ -9,10 +9,12 @@ use App\Domain\Stores\Models\Store;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\RejectStoreRequest;
 use App\Http\Resources\AdminStoreResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 /** Handles platform admin store approval and rejection. */
+#[Group('Admin', weight: 4)]
 class StoreReviewController extends Controller
 {
     public function approve(Store $store, ChangeStoreStatus $changeStoreStatus, Request $request): AdminStoreResource

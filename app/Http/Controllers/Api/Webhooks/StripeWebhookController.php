@@ -7,6 +7,7 @@ use App\Domain\Payments\Exceptions\InvalidWebhookEvent;
 use App\Domain\Payments\Jobs\ProcessPaymentEvent;
 use App\Domain\Payments\StripeGateway;
 use App\Http\Controllers\Controller;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Log;
  * Stripe webhook ingest for the platform endpoint (FR-028, research R7):
  * verify, reject live mode, store once, queue processing until it has an outcome, answer fast.
  */
+#[Group('Webhooks', weight: 5)]
 class StripeWebhookController extends Controller
 {
     public function __invoke(Request $request, StripeGateway $stripe, RecordPaymentEvent $recordPaymentEvent): JsonResponse

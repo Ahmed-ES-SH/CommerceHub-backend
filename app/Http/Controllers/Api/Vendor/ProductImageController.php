@@ -10,10 +10,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Vendor\ProductImageRequest;
 use App\Http\Requests\Vendor\UpdateProductImageRequest;
 use App\Http\Resources\ProductImageResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\Response;
 
+#[Group('Vendor', weight: 3)]
 class ProductImageController extends Controller
 {
     public function store(ProductImageRequest $request, int $product, Store $store, AddProductImage $addProductImage): JsonResponse

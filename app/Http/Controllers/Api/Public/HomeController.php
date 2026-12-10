@@ -8,8 +8,10 @@ use App\Domain\Stores\Models\Store;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ProductCardResource;
 use App\Http\Resources\StoreCardResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\Request;
 
+#[Group('Public', weight: 1)]
 class HomeController extends Controller
 {
     /** @return array{data: array{featured: array<int, array<string, mixed>>, stores: array<int, array<string, mixed>>}} */

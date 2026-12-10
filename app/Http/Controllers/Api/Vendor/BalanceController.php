@@ -10,11 +10,13 @@ use App\Http\Requests\Vendor\PayoutIndexRequest;
 use App\Http\Resources\VendorBalanceResource;
 use App\Http\Resources\VendorLedgerEntryResource;
 use App\Http\Resources\VendorPayoutResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * Read-only views of the authenticated vendor's balance, ledger and payouts (FR-010).
  */
+#[Group('Vendor', weight: 3)]
 class BalanceController extends Controller
 {
     public function balance(Store $store, StoreBalance $storeBalance): VendorBalanceResource

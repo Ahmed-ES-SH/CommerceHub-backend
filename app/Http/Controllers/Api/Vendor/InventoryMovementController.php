@@ -7,8 +7,10 @@ use App\Domain\Stores\Models\Store;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Vendor\InventoryMovementIndexRequest;
 use App\Http\Resources\InventoryMovementResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
+#[Group('Vendor', weight: 3)]
 class InventoryMovementController extends Controller
 {
     public function index(InventoryMovementIndexRequest $request, Store $store): AnonymousResourceCollection

@@ -6,9 +6,11 @@ use App\Domain\Stores\Actions\CreateStore;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Store\CreateStoreRequest;
 use App\Http\Resources\VendorStoreResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 
 /** Handles customer store registration. */
+#[Group('Customer', weight: 2)]
 class StoreController extends Controller
 {
     public function store(CreateStoreRequest $request, CreateStore $createStore): JsonResponse

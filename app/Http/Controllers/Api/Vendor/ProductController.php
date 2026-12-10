@@ -11,11 +11,13 @@ use App\Http\Requests\Vendor\ProductIndexRequest;
 use App\Http\Requests\Vendor\StoreProductRequest;
 use App\Http\Requests\Vendor\UpdateProductRequest;
 use App\Http\Resources\VendorProductResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\Response;
 
+#[Group('Vendor', weight: 3)]
 class ProductController extends Controller
 {
     public function index(ProductIndexRequest $request, Store $store): AnonymousResourceCollection

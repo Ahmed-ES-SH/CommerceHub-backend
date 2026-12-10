@@ -10,6 +10,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\RegisterRequest;
 use App\Http\Resources\MeResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -18,6 +19,7 @@ use Illuminate\Http\Response;
  * Token endpoints called only by the Next.js route handlers (contracts/customer.md §Auth). The
  * plain-text token goes to the BFF, which never forwards it to the browser.
  */
+#[Group('Customer', weight: 2)]
 class AuthController extends Controller
 {
     public function register(RegisterRequest $request, RegisterUser $registerUser, IssueApiToken $issueApiToken): JsonResponse
