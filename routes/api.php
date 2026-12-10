@@ -6,8 +6,12 @@ use App\Http\Controllers\Api\Customer\AuthController;
 use App\Http\Controllers\Api\Customer\MeController;
 use App\Http\Controllers\Api\Customer\StoreController as CustomerStoreController;
 use App\Http\Controllers\Api\Vendor\BalanceController;
+use App\Http\Controllers\Api\Vendor\InventoryMovementController;
+use App\Http\Controllers\Api\Vendor\ProductController;
+use App\Http\Controllers\Api\Vendor\StockAdjustmentController;
 use App\Http\Controllers\Api\Vendor\StoreController as VendorStoreController;
 use App\Http\Controllers\Api\Vendor\StoreLogoController;
+use App\Http\Controllers\Api\Vendor\VariantController;
 use App\Http\Controllers\Api\Webhooks\StripeWebhookController;
 use Illuminate\Support\Facades\Route;
 
@@ -47,6 +51,17 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::get('balance', [BalanceController::class, 'balance'])->name('balance');
         Route::get('ledger', [BalanceController::class, 'ledger'])->name('ledger');
         Route::get('payouts', [BalanceController::class, 'payouts'])->name('payouts');
+        Route::get('products', [ProductController::class, 'index'])->name('products.index');
+        Route::post('products', [ProductController::class, 'store'])->name('products.store');
+        Route::get('products/{product}', [ProductController::class, 'show'])->whereNumber('product')->name('products.show');
+        Route::patch('products/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('products.update');
+        Route::delete('products/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('products.destroy');
+        Route::post('products/{product}/variants', [VariantController::class, 'store'])->whereNumber('product')->name('products.variants.store');
+        Route::patch('products/{product}/variants/{variantId}', [VariantController::class, 'update'])
+            ->whereNumber('product')->whereNumber('variantId')->name('products.variants.update');
+        Route::post('variants/{variantId}/stock-adjustments', [StockAdjustmentController::class, 'store'])
+            ->whereNumber('variantId')->name('variants.stock-adjustments.store');
+        Route::get('inventory/movements', [InventoryMovementController::class, 'index'])->name('inventory.movements.index');
     });
 
     // Admin: platform admins only
