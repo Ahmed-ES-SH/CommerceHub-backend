@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Admin\CategoryController;
 use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
 use App\Http\Controllers\Api\Customer\MeController;
@@ -50,6 +51,10 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
 
     // Admin: platform admins only
     Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
+        Route::get('categories', [CategoryController::class, 'index'])->name('categories.index');
+        Route::post('categories', [CategoryController::class, 'store'])->name('categories.store');
+        Route::patch('categories/{category}', [CategoryController::class, 'update'])->whereNumber('category')->name('categories.update');
+        Route::delete('categories/{category}', [CategoryController::class, 'destroy'])->whereNumber('category')->name('categories.destroy');
         Route::post('stores/{store}/approve', [StoreReviewController::class, 'approve'])->whereNumber('store')->name('stores.approve');
         Route::post('stores/{store}/reject', [StoreReviewController::class, 'reject'])->whereNumber('store')->name('stores.reject');
     });
