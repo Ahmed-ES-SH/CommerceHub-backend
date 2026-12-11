@@ -101,7 +101,8 @@ appears in the directory only after approval; its balance panel shows zero pendi
 5. **Given** an approved store, **When** a shopper's payment confirms an order, **Then** the vendor's
    pending balance grows by the order total minus the platform fee, that amount becomes available
    after the hold period, a refund takes it back, and an admin payout can never exceed the available
-   balance.
+   balance. A refund after that share was paid out takes the available balance below zero; later
+   sales net it off, and no payout is possible until it is positive again.
 6. **Given** a vendor uploads a logo that is the wrong type, over 2 MB or a disguised file, **When** he
    submits, **Then** it is rejected; a valid logo is shown in two sizes, and a store with no logo shows
    its initials.
@@ -417,6 +418,8 @@ export the list as the vendor; another vendor cannot see the list.
 - A coupon pushes the order below the free-shipping threshold: shipping is added and the checkout says
   why.
 - A refund fails at the provider: the order shows refund failed and one admin alert is raised.
+- An order is refunded after its seller share was paid out: the store's available balance goes
+  negative, the vendor sees an amount owed, and payouts are refused until later sales cover it.
 - A vendor replaces a logo or image: old files are removed only after the change is saved.
 - A shopper or vendor tries to use another store's IDs in any request: "not found".
 
@@ -450,8 +453,12 @@ export the list as the vendor; another vendor cannot see the list.
   balance kept as an append-only ledger: a sale credit (order total minus platform fee) when payment
   confirms an order, available after a configurable hold period; a refund debit that reverses it; a
   payout debit when an admin records a payout, which MUST NOT exceed the available balance. No order
-  is credited or debited twice. Vendors see pending and available balance and their ledger; admins
-  record and list payouts. [FR-ST-6, owner decision 2026-12-09]
+  is credited or debited twice. A refund debit MUST become available at the later of the refund time
+  and its credit's available time. The available balance MAY go negative when a refund reverses a
+  credit that was already paid out; later credits net it off, and no payout is possible while it is
+  zero or negative. Vendors see pending and available balance (a negative one as an amount owed) and
+  their ledger; admins record and list payouts. [FR-ST-6, owner decisions 2026-12-09 and 2026-12-10
+  (PRD OQ-15)]
 - **FR-011**: Resubmission of a rejected store MUST be limited to 3 per 24 hours.
 
 **Catalog and discovery**
