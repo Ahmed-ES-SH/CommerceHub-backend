@@ -9,8 +9,9 @@
 **Input**: User description: "CommerceHub as described in docs/CommerceHub-PRD.md, suited to the app vision in the PRD"
 
 **Source documents**: `docs/CommerceHub-PRD.md` (what and why), `docs/CommerceHub-Project-Spec-v3.md`
-(detailed rules), `docs/CommerceHub-schema-v5.sql` (data model). Story and requirement IDs from the
-PRD (`US-*`, `FR-*`, `NFR-*`) are kept in brackets so tests and tasks can trace back to them.
+(detailed rules; its §12 Connect parts are superseded by FR-010), `docs/CommerceHub-schema-v6.sql`
+(data model). Story and requirement IDs from the PRD (`US-*`, `FR-*`, `NFR-*`) are kept in brackets
+so tests and tasks can trace back to them.
 
 **Priority mapping**: spec P1 = PRD P0 (MVP), spec P2 = PRD P1, spec P3 = PRD P2.
 
@@ -19,8 +20,9 @@ PRD (`US-*`, `FR-*`, `NFR-*`) are kept in brackets so tests and tasks can trace 
 CommerceHub is a multi-store marketplace in the style of a hosted shop platform. Any registered user
 can open one store with its own branded storefront and seller dashboard. Shoppers use one account to
 buy from any store, but every cart and every order belongs to exactly one store. A platform operator
-approves stores, curates the home page and watches payment problems. Payments are split: the shopper
-pays the platform, the seller receives the money, and the platform keeps a 5% commission.
+approves stores, curates the home page and watches payment problems. Every payment goes to the
+platform's single account: the platform keeps a 5% commission, and the seller's share is credited to
+the store's balance, which an admin pays out and records.
 
 The product is also a portfolio piece. A reviewer must be able to try every role in minutes and see
 that the hard parts hold: no overselling, no duplicate charges, no cross-store data leaks, and paid
@@ -506,8 +508,10 @@ export the list as the vendor; another vendor cannot see the list.
   platform commission. [FR-OR-5, FR-PA-2]
 - **FR-033**: Paid, unfulfilled orders MUST be cancellable by shopper, vendor or admin with a full
   refund and exactly-once restock; the coupon is not restored. [FR-OR-4] (P2)
-- **FR-034**: Each payment MUST send the seller's share to the seller and keep a 5% platform commission;
-  refunds MUST reverse both. [E3]
+- **FR-034**: Each payment MUST go to the platform's single account, which keeps a 5% platform
+  commission; the seller's share (order total minus the commission) MUST be credited to the store's
+  ledger (FR-010). A full refund MUST return the whole amount to the shopper, commission included, and
+  debit the seller's share from the ledger. [E3]
 
 **Coupons, featured, newsletter, alerts, reporting, email**
 
