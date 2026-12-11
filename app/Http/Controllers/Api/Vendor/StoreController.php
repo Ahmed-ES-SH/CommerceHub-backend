@@ -9,11 +9,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Vendor\UpdateStoreRequest;
 use App\Http\Resources\StoreStatusChangeResource;
 use App\Http\Resources\VendorStoreResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Gate;
 
 /** Handles the authenticated vendor's store details and status history. */
+#[Group('Vendor', weight: 3)]
 class StoreController extends Controller
 {
     public function show(Store $store): VendorStoreResource

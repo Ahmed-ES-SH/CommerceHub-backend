@@ -8,8 +8,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Public\StoreProductsRequest;
 use App\Http\Resources\ProductCardResource;
 use App\Http\Resources\StorefrontResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
+#[Group('Public', weight: 1)]
 class StorefrontController extends Controller
 {
     public function show(string $slug, FindPublicStore $findPublicStore): StorefrontResource

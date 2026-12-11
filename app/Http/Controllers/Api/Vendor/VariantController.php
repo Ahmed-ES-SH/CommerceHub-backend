@@ -9,10 +9,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Vendor\StoreVariantRequest;
 use App\Http\Requests\Vendor\UpdateVariantRequest;
 use App\Http\Resources\VariantResource;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\Response;
 
+#[Group('Vendor', weight: 3)]
 class VariantController extends Controller
 {
     public function store(StoreVariantRequest $request, int $product, Store $store, AddVariant $addVariant): JsonResponse

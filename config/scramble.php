@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\Scramble\ApiSecurityStrategy;
 use Dedoc\Scramble\OpenApiVersion;
 
 return [
@@ -55,11 +56,27 @@ return [
         /*
          * Description rendered on the home page of the API documentation (`/docs/api`).
          */
-        'description' => '',
+        'description' => <<<'MD'
+CommerceHub REST API consumed by the Next.js BFF and Stripe webhooks.
+
+### BFF calling convention
+- Non-webhook routes pass through `TrustBffClient` and require `X-BFF-Secret`.
+- `X-Client-IP` is optional and trusted only when `X-BFF-Secret` is valid.
+- Authenticated routes (`Customer`, `Vendor`, `Admin`) also require `Authorization: Bearer <token>` (Sanctum).
+- Webhook routes (`/api/webhooks/*`) bypass BFF headers and verify `Stripe-Signature` instead.
+
+### Response shapes
+- **Success (single):** `{ "data": { ... } }`.
+- **Success (list):** `{ "data": [ ... ], "links": { ... }, "meta": { "current_page", "per_page", "total", ... } }` (default `per_page` 20, max 100). Money fields end in `_cents` (integer USD); timestamps are ISO-8601 UTC.
+- **Error:** `{ "code": "...", "message": "...", "errors": null }` (`errors` maps field names to messages for `422 VALIDATION_FAILED`, otherwise `null`; some domain errors add `details`).
+
+### Rate limits
+Public routes are throttled per client IP and authenticated routes per user, with the limits configured in `config/commerce.php` under `rate_limits`; a throttled request answers `429 TOO_MANY_REQUESTS`.
+MD,
     ],
 
     'ui' => [
-        'title' => null,
+        'title' => 'CommerceHub API',
     ],
 
     /*
@@ -202,6 +219,5 @@ return [
      *     ],
      * ],
      */
-    // 'security_strategy' => \Dedoc\Scramble\SecurityDocumentation\MiddlewareAuthSecurityStrategy::class,
-    'security_strategy' => null,
+    'security_strategy' => ApiSecurityStrategy::class,
 ];
