@@ -200,6 +200,11 @@ approves → store appears in `GET /api/stores` (quickstart #3).
 - [X] T212 [US2] Implement `app/Domain/Ledger/Queries/StoreBalance.php`, `app/Http/Resources/{VendorLedgerEntryResource,VendorPayoutResource}.php` and `app/Http/Controllers/Api/Vendor/BalanceController.php` (balance, ledger, payouts) per [contracts/vendor.md](contracts/vendor.md) §Balance so T211 passes (L2)
 - [X] T085 [US2] ~~Implement `ConnectedAccountUpdated` handler~~ **Dropped 2026-12-09** (no Stripe Connect, research R6)
 
+- [ ] T217 [US2] Store limits (FR-005, PRD OQ-25): extend `tests/Feature/Stores/CreateStoreTest.php` and the vendor store update tests first (name > 20 `422`, missing or empty description `422`, `slug` in `PATCH` ignored, editing works while `pending` and `rejected`), then change `CreateStoreRequest` and `UpdateStoreRequest`; shorten factory and seed names where needed (L3)
+- [ ] T218 [US2] Review race (FR-006): extend `tests/Feature/Stores/ChangeStoreStatusTest.php` first (approve and reject with an older `updated_at` → `409 STORE_CHANGED` and no history row), then add `updated_at` to `AdminStoreResource`, `RejectStoreRequest` and a new `ApproveStoreRequest`, compare it under the row lock in `ChangeStoreStatus`, and add the `ErrorCode` (L1)
+- [ ] T221 [P] [US2] Write `tests/Feature/Stores/DeleteStoreTest.php`: an unused store is deleted with its products, page, coupons and subscribers, files removed after commit, slug free again; with an order, payout or ledger entry `409 STORE_HAS_HISTORY` and nothing changes; suspended `403 STORE_NOT_WRITABLE`; demo vendor `403 DEMO_RESTRICTED` (FR-048) (P2)
+- [ ] T222 [US2] Implement `app/Domain/Stores/Actions/DeleteStore.php`, the `delete` ability in `StorePolicy` and `DELETE /api/vendor/store` in `app/Http/Controllers/Api/Vendor/StoreController.php`; revalidate after commit, so T221 passes (L1, P2)
+
 **Checkpoint**: quickstart scenario 3 passes in tests; T071–T076 green.
 
 ---
@@ -234,6 +239,8 @@ categories; products with orders are archived, never deleted.
 - [X] T098 [US3] Implement `app/Domain/Catalog/Policies/ProductPolicy.php` so T091 passes; the controllers in T099 authorize with it
 - [X] T099 [US3] Implement `app/Http/Controllers/Api/Vendor/{ProductController,VariantController,ProductImageController,StockAdjustmentController,InventoryMovementController}.php` with lookups scoped through the bound store (`$store->products()->findOrFail($id)`, research R15); register vendor catalog routes
 
+- [ ] T219 [US3] Product limits (FR-012, FR-013, PRD OQ-28): extend the product, variant and image tests first (4th option name, 51st active variant and 9th image `422`; an active product without an image is accepted), then add the limits to `app/Domain/Catalog/Support/CatalogLimits.php` and the Form Requests (L3)
+
 **Checkpoint**: quickstart scenario 4 passes in tests; T086–T091 green.
 
 ---
@@ -264,6 +271,8 @@ store's products are absent; a price change triggers one `store:{id}` revalidati
 - [X] T108 [US4] Create the default landing page when a store is created: extend `app/Domain/Stores/Actions/CreateStore.php` to insert a `StorePage` with a default `hero` + `featured_products` section in both `data-model.md` `StorePage.draft_sections` and `StorePage.published_sections` (FR-017)
 - [X] T109 [US4] Dispatch `RevalidateStorefront::forStore()` after commit from the catalog actions in `app/Domain/Catalog/Actions/` (T094–T096), `ChangeStoreStatus`, `UpdateStoreLogo`/`RemoveStoreLogo`; `forPlatformHome()` on store status changes, so T103 passes
 
+- [ ] T220 [US4] Default landing page (FR-017, PRD OQ-27): update the `CreateStore` test first, then insert `hero` (store name, first 240 characters of the description) and `product_grid` instead of `hero` + an empty `featured_products`, which breaks the new section rules (L3)
+
 **Checkpoint**: quickstart scenario 5 passes in tests; T100–T103 green.
 
 ---
@@ -282,8 +291,8 @@ for the paid store.
 
 ### Tests for User Story 1 ⚠️ test-first
 
-- [ ] T110 [P] [US1] Write `tests/Unit/Cart/CartHashTest.php`: SHA-256 of `variant_id:quantity` sorted by variant joined by `|` plus `|coupon:` + upper-case code; independent of line order; changes with quantity or coupon (`data-model.md` `Order.cart_hash`, research R19)
-- [ ] T111 [P] [US1] Write `tests/Unit/Checkout/ComputeOrderTotalsTest.php`: spec §8.2 with no discount: subtotal 28000 → shipping 1500, tax 3920, grand total 33420, platform fee 1400; tax and fee rounded once with `Money::roundHalfUp`, not per line; shipping free from `free_shipping_threshold_cents` (29999 pays shipping, 30000 does not) (FR-022, `data-model.md` `Order` totals; the §8.3 coupon example is tested in US10)
+- [X] T110 [P] [US1] Write `tests/Unit/Cart/CartHashTest.php`: SHA-256 of `variant_id:quantity` sorted by variant joined by `|` plus `|coupon:` + upper-case code; independent of line order; changes with quantity or coupon (`data-model.md` `Order.cart_hash`, research R19)
+- [X] T111 [P] [US1] Write `tests/Unit/Checkout/ComputeOrderTotalsTest.php`: spec §8.2 with no discount: subtotal 28000 → shipping 1500, tax 3920, grand total 33420, platform fee 1400; tax and fee rounded once with `Money::roundHalfUp`, not per line; shipping free from `free_shipping_threshold_cents` (29999 pays shipping, 30000 does not) (FR-022, `data-model.md` `Order` totals; the §8.3 coupon example is tested in US10)
 - [ ] T112 [P] [US1] Write `tests/Feature/Cart/CartPreviewTest.php`: lines grouped by store with subtotal and `can_sell`; `item_count` counts all items (AC1); unknown/archived variants only in `adjustments` as `removed_unavailable`; > 50 lines or quantity outside 1–10 `422` (`data-model.md` `CartItem.quantity`); throttle `cart-preview`; prices never read from the request (FR-020)
 - [ ] T113 [P] [US1] Write `tests/Feature/Cart/CartMergeTest.php`: duplicates summed, capped at availability and at 10 with `quantity_reduced`; archived variants `removed_unavailable`; unsellable stores `removed_store_unavailable`; every adjustment reported (AC2, FR-021)
 - [ ] T114 [P] [US1] Write `tests/Feature/Cart/CartItemsTest.php`: `GET /api/cart` grouped; `PUT` caps at availability; `DELETE` removes; another user's rows untouched
@@ -294,8 +303,8 @@ for the paid store.
 
 ### Implementation for User Story 1
 
-- [ ] T119 [P] [US1] Implement `app/Domain/Cart/Support/CartHash.php` so T110 passes
-- [ ] T120 [P] [US1] Implement `app/Domain/Checkout/Actions/ComputeOrderTotals.php` and `app/Domain/Checkout/Data/OrderTotals.php` (readonly; takes the subtotal; the discount step is added in US10 by T183) so T111 passes (research R10)
+- [X] T119 [P] [US1] Implement `app/Domain/Cart/Support/CartHash.php` so T110 passes
+- [X] T120 [P] [US1] Implement `app/Domain/Checkout/Actions/ComputeOrderTotals.php` and `app/Domain/Checkout/Data/OrderTotals.php` (readonly; takes the subtotal; the discount step is added in US10 by T183) so T111 passes (research R10)
 - [ ] T121 [US1] Implement `app/Domain/Cart/Queries/PriceCart.php` (groups lines by store, live prices and availability, adjustments) and `app/Domain/Cart/Data/CartGroups.php`, plus `app/Http/Resources/CartGroupsResource.php` per [contracts/public.md](contracts/public.md) §Cart preview
 - [ ] T122 [US1] Implement `app/Domain/Cart/Actions/{MergeGuestCart,SetCartItemQuantity,RemoveCartItem}.php` (upserts on `data-model.md` `CartItem.variant_id`, caps at `config('commerce.cart_max_quantity')`) and `app/Http/Requests/Cart/{CartLinesRequest,SetCartItemRequest}.php`
 - [ ] T123 [US1] Implement `app/Http/Controllers/Api/Public/CartPreviewController.php` and `app/Http/Controllers/Api/Customer/CartController.php`; register routes so T112–T114 pass
@@ -329,7 +338,7 @@ times → one full refund job and one admin alert (quickstart #6, #7).
 - [ ] T132 [P] [US5] Write `tests/Feature/Orders/AbandonOrderTest.php`: abandon expires the Stripe session first, then `expired`/`CUSTOMER_ABANDONED` with release (AC1); session already complete → `409 ORDER_ALREADY_PAID` and nothing changes (AC2)
 - [ ] T133 [P] [US5] Write `tests/Feature/Payments/LatePaymentTest.php`: completed event for an `expired` order → status stays `expired`, `paid → refund_pending`, history `ORDER_NOT_PAYABLE`, one `RefundOrder` job and one `auto_refund_order_not_payable` alert, even when delivered 3 times (AC3); a second order using the same coupon is untouched (AC5)
 - [ ] T134 [P] [US5] Write `tests/Feature/Payments/AmountMismatchTest.php`: completed with amount ≠ `grand_total_cents` → `cancelled`/`AMOUNT_MISMATCH`, stock released, `refund_pending`, refund job, one `auto_refund_amount_mismatch` alert (AC4)
-- [ ] T135 [P] [US5] Write `tests/Feature/Payments/RefundOrderTest.php`: job calls `createRefund` with a `RefundRequest` for the full amount with key `refund-order-{id}` (FR-034); refund succeeded event → `refunded` + `refunded_at` and one `refund_debit` equal to the order's `sale_credit` (none for an order never credited, FR-010); the debit's `available_at` is the credit's when refunded inside the hold (pending drops, available unchanged) and now when refunded after it (available drops); refund after the credit was paid out → debit still written, available balance negative (OQ-15); failed → `refund_failed`, reason stored, one `refund_failed` alert
+- [ ] T135 [P] [US5] Write `tests/Feature/Payments/RefundOrderTest.php`: job calls `createRefund` with a `RefundRequest` for the full amount with key `refund-order-{id}` (FR-034); refund succeeded event → `refunded` + `refunded_at`; neither result writes a ledger entry (PRD OQ-21). Also write `tests/Feature/Ledger/RecordRefundDebitTest.php`: one `refund_debit` equal to the order's `sale_credit` (none for an order never credited, FR-010), also when called twice; its `available_at` is the credit's when cancelled inside the hold (pending drops, available unchanged) and now when cancelled after it (available drops); cancelled after the credit was paid out → debit still written, available balance negative (OQ-15). Refund failed → `refund_failed`, reason stored, one `refund_failed` alert
 - [ ] T136 [P] [US5] Write `tests/Feature/Orders/VendorFulfillmentTest.php`: `processing → shipped → delivered` forward only on `confirmed` orders, each with actor and time (`shipped_at`, `delivered_at`) (AC6, FR-031); backwards or skipped `409 ILLEGAL_TRANSITION`
 - [ ] T137 [P] [US5] Write `tests/Feature/Orders/OrderReadsTest.php`: vendor list filters by the three statuses and shows customer name; vendor detail includes `platform_fee_cents`; another store's order `404` (AC7); admin detail shows the full history with linked `payment_event` (AC8); admin `late_paid=1` filter
 - [ ] T138 [P] [US5] Write `tests/Feature/Orders/ExpireStaleOrdersTest.php`: pending orders past `reserved_until + 5 min` get the Stripe session expired first, then `ExpireOrder`; orders already handled by the webhook are untouched (FR-027)
@@ -340,9 +349,9 @@ times → one full refund job and one admin alert (quickstart #6, #7).
 - [ ] T140 [US5] Implement `app/Domain/Payments/Handlers/{CheckoutSessionExpired,AsyncPaymentFailed}.php` calling `ExpireOrder`; register them, so T131 passes
 - [ ] T141 [US5] Implement `app/Domain/Orders/Policies/OrderPolicy.php` so T139 passes; `OrderStatusController` (T129) and the order controllers in T142, T145 and T147 authorize with it
 - [ ] T142 [US5] Add `POST /api/orders/{number}/abandon` to `app/Http/Controllers/Api/Customer/OrderController.php`, calling `AbandonPendingOrder` (T125), so T132 passes
-- [ ] T143 [US5] Implement `app/Domain/Payments/Jobs/RefundOrder.php` (queued, `afterCommit`, sends `RefundRequest::forOrder()`, stores `stripe_refund_id`) and `app/Domain/Payments/Handlers/RefundUpdated.php` (succeeded/failed, event names confirmed against the installed stripe-php; succeeded calls `RecordRefundDebit`, T214) so T135 passes (FR-032)
+- [ ] T143 [US5] Implement `app/Domain/Payments/Jobs/RefundOrder.php` (queued, `afterCommit`, sends `RefundRequest::forOrder()`, stores `stripe_refund_id`) and `app/Domain/Payments/Handlers/RefundUpdated.php` (succeeded/failed, event names confirmed against the installed stripe-php; no ledger write) so T135 passes (FR-032)
 - [ ] T144 [US5] Extend `app/Domain/Payments/Handlers/CheckoutSessionCompleted.php` with the `ORDER_NOT_PAYABLE` and `AMOUNT_MISMATCH` paths from `data-model.md` §Flows, dispatching `RefundOrder` and `RaiseAdminAlert` after commit, so T133–T134 pass
-- [ ] T214 [US5] Implement `app/Domain/Ledger/Actions/RecordRefundDebit.php` (negates the order's `sale_credit`, `available_at` = later of now and the credit's; no-op without a credit; idempotent; never blocked by the store's balance, so it may make `available` negative, OQ-15), called by `RefundUpdated` on success (L1)
+- [ ] T214 [US5] Implement `app/Domain/Ledger/Actions/RecordRefundDebit.php` (negates the order's `sale_credit`, `available_at` = later of now and the credit's; no-op without a credit; idempotent; never blocked by the store's balance, so it may make `available` negative, OQ-15), so the ledger part of T135 passes. `CancelPaidOrder` (T170) calls it inside its transaction; `RefundUpdated` never does (PRD OQ-21) (L1)
 - [ ] T145 [US5] Implement `app/Domain/Orders/Actions/AdvanceFulfillment.php`, `app/Http/Requests/Vendor/AdvanceFulfillmentRequest.php` and `POST /api/vendor/orders/{number}/fulfillment` (allowed for suspended stores) so T136 passes
 - [ ] T146 [US5] Implement `app/Http/Resources/{OrderDetailResource,OrderHistoryResource,VendorOrderSummaryResource,AdminOrderSummaryResource,AdminOrderDetailResource}.php` per [contracts/customer.md](contracts/customer.md) and [contracts/admin.md](contracts/admin.md)
 - [ ] T147 [US5] Implement `app/Http/Controllers/Api/Vendor/OrderController.php` (index, show) and `app/Http/Controllers/Api/Admin/OrderController.php` (index with filters incl. `late_paid`, show with payment events) so T137 passes
@@ -365,8 +374,8 @@ order, resolve an alert (quickstart #8, #9). AC2 and AC3 are covered by T072.
 ### Tests for User Story 6 ⚠️
 
 - [ ] T149 [P] [US6] Write `tests/Feature/Stores/AdminStoreQueueTest.php`: default `status=pending` ordered by `submitted_at` ascending (AC1); store detail with owner, history and counts; admin users list with search
-- [ ] T150 [P] [US6] Write `tests/Feature/Stores/SuspendStoreTest.php`: suspend requires a reason; storefront `404 STORE_UNAVAILABLE`; products leave search, featured and directory; each pending order gets its Stripe session expired and becomes `expired`/`STORE_SUSPENDED`; carts kept but checkout `404 STORE_UNAVAILABLE`; the paid order can still be fulfilled and cancelled; reactivate restores sellability; both revalidate (AC4, FR-008)
-- [ ] T151 [P] [US6] Write `tests/Feature/Stores/SuspendedVendorTest.php`: every vendor mutation except fulfillment (and cancel, once US9 lands) returns `403 STORE_NOT_WRITABLE`; reads still work (AC5)
+- [ ] T150 [P] [US6] Write `tests/Feature/Stores/SuspendStoreTest.php`: suspend without a reason `422`, and no email is sent (PRD OQ-25, OQ-33); storefront `404 STORE_UNAVAILABLE`; products leave search, featured and directory; each pending order gets its Stripe session expired and becomes `expired`/`STORE_SUSPENDED`; carts kept but checkout `404 STORE_UNAVAILABLE`; the paid order can still be fulfilled by the vendor (cancelling by customer and admin: T169); reactivate restores sellability; both revalidate (AC4, FR-008)
+- [ ] T151 [P] [US6] Write `tests/Feature/Stores/SuspendedVendorTest.php`: every vendor mutation except fulfillment (cancel included, once US9 lands) returns `403 STORE_NOT_WRITABLE`; reads still work (AC5)
 - [ ] T152 [P] [US6] Write `tests/Feature/Alerts/AdminAlertsInboxTest.php`: open alerts newest first, filter by state and type; count endpoint; resolve with note keeps it in history as resolved and lowers the open count; resolving twice `409` (AC6, AC7)
 - [ ] T153 [P] [US6] Write `tests/Unit/Policies/AdminAlertPolicyTest.php`: only platform admins may view and resolve alerts (spec §20.1)
 
@@ -374,8 +383,8 @@ order, resolve an alert (quickstart #8, #9). AC2 and AC3 are covered by T072.
 
 - [ ] T154 [US6] Implement `app/Http/Controllers/Api/Admin/StoreController.php` (index with `status`/`q`, show with counts) and `app/Http/Controllers/Api/Admin/UserController.php` (`GET /api/admin/users`) with `app/Http/Resources/AdminUserResource.php`, so T149 passes
 - [ ] T155 [US6] Implement `app/Domain/Stores/Jobs/ExpireSuspendedStoreOrder.php` (per pending order: Stripe expire, then `ExpireOrder(STORE_SUSPENDED)`) and dispatch one per pending order after commit from `ChangeStoreStatus` on `active → suspended` (L1)
-- [ ] T156 [US6] Add `POST /api/admin/stores/{id}/suspend` (`app/Http/Requests/Admin/SuspendStoreRequest.php`) and `/reactivate` to `app/Http/Controllers/Api/Admin/StoreReviewController.php` so T150–T151 pass
-- [ ] T215 [P] [US6] Write `tests/Feature/Ledger/VendorPayoutTest.php`: admin payout ≤ available → `201` with one `payout_debit`; > available `422 INSUFFICIENT_BALANCE` and nothing written; amount ≤ 0 `422`; after a refund of an already paid-out credit, `available` is negative and any payout → `422 INSUFFICIENT_BALANCE` until later credits make it positive, then a payout up to the new available passes; pending + available still equals credits − refunds − payouts (SC-013, OQ-15); non-admin `403`; demo admin `403 DEMO_READ_ONLY`; admin store balance and payouts list (FR-010, SC-013)
+- [ ] T156 [US6] Add `POST /api/admin/stores/{id}/suspend` (`app/Http/Requests/Admin/SuspendStoreRequest.php`, reason required ≤ 1000) and `/reactivate` to `app/Http/Controllers/Api/Admin/StoreReviewController.php` so T150–T151 pass
+- [ ] T215 [P] [US6] Write `tests/Feature/Ledger/VendorPayoutTest.php`: admin payout ≤ available → `201` with one `payout_debit`; > available `422 INSUFFICIENT_BALANCE` and nothing written; amount ≤ 0 `422`; after the `refund_debit` of an already paid-out credit, `available` is negative and any payout → `422 INSUFFICIENT_BALANCE` until later credits make it positive, then a payout up to the new available passes; pending + available still equals credits − refunds − payouts (SC-013, OQ-15); a suspended store can be paid out; the vendor reads `note` in `GET /api/vendor/payouts` (PRD OQ-34); non-admin `403`; demo admin `403 DEMO_READ_ONLY`; admin store balance and payouts list (FR-010, SC-013)
 - [ ] T216 [US6] Implement `app/Domain/Ledger/Actions/RecordVendorPayout.php` (locks the store row, rechecks available balance, writes payout and debit in one transaction), `app/Http/Requests/Admin/RecordPayoutRequest.php`, `app/Http/Resources/AdminPayoutResource.php` and `app/Http/Controllers/Api/Admin/PayoutController.php` per [contracts/admin.md](contracts/admin.md) §Vendor payouts so T215 passes (L1)
 - [ ] T157 [US6] Implement `app/Domain/Alerts/Policies/AdminAlertPolicy.php` so T153 passes; `AlertController` (T158) authorizes with it
 - [ ] T158 [US6] Implement `app/Domain/Alerts/Actions/ResolveAdminAlert.php`, `app/Http/Requests/Admin/ResolveAlertRequest.php` (note ≤ 2000), `app/Http/Resources/AdminAlertResource.php` and `app/Http/Controllers/Api/Admin/AlertController.php` (index, count, resolve) so T152 passes
@@ -397,15 +406,18 @@ admin, run `demo:reset` (quickstart #10).
 ### Tests for User Story 7 ⚠️
 
 - [ ] T159 [P] [US7] Write `tests/Feature/Demo/DemoSeederTest.php`: exactly one user per `data-model.md` `User.demo_role` (AC1); the demo store is sellable and has stocked products; with `Http::fake()` serving a fixture JPEG, every seeded product has ≥ 1 image whose key matches `data-model.md` `ProductImage.object_key`, and a second seed run makes no HTTP request (images already stored); `Me` exposes `is_demo` and `demo_role`
-- [ ] T160 [P] [US7] Write `tests/Feature/Demo/DemoRestrictionsTest.php`: demo admin non-GET admin requests `403 DEMO_READ_ONLY` (AC2); demo vendor/shopper email or password change `403 DEMO_RESTRICTED`; other actions (checkout, product edit) work (AC3); non-demo users can update their profile with `current_password`
+- [ ] T160 [P] [US7] Write `tests/Feature/Demo/DemoRestrictionsTest.php`: demo admin non-GET admin requests `403 DEMO_READ_ONLY` (AC2); demo vendor/shopper email or password change `403 DEMO_RESTRICTED`; other actions (checkout, product edit) work (AC3); non-demo users can update their profile; email or password without `current_password` `422`; a new email clears `email_verified_at`; a new password deletes the other tokens and keeps the current one (FR-047)
 - [ ] T161 [P] [US7] Write `tests/Feature/Demo/DemoResetTest.php`: after demo data is changed, `demo:reset` pauses queue processing, drops queued jobs for demo orders and stores, restores seed data in one transaction without downloading images again (reuses stored objects), resumes and dispatches revalidation for the demo store and platform home (AC4)
 
 ### Implementation for User Story 7
 
 - [ ] T162 [US7] Implement `app/Http/Middleware/{BlockDemoMutations,RestrictDemoAccount}.php` and add them to the admin and customer stacks in `routes/api.php`
 - [ ] T163 [US7] Implement `app/Domain/Identity/Actions/UpdateProfile.php`, `app/Http/Requests/UpdateProfileRequest.php` and `PATCH /api/me` in `MeController`
-- [ ] T164 [US7] Implement `database/seeders/{CategorySeeder,DemoSeeder,DatabaseSeeder}.php`: platform categories (roots with second-level children; seed products use second-level categories only), the three demo users (`is_demo`, `data-model.md` `User.demo_role`), an active demo store with products and stock; product images come from a curated list of free Unsplash photo URLs in `database/seeders/data/unsplash-images.php` (direct `images.unsplash.com` links, no API key, Unsplash License; one entry per seed product with `alt_text`), downloaded with `Http` and passed through `ImageProcessor` so stored keys stay `products/{store_id}/{uuid}`; the UUID is a deterministic UUIDv5 of store id, product slug and source URL (one URL can serve several products; FR-013's random names apply to vendor uploads) and the download is skipped when the object already exists (L4 for data, L2 for wiring)
+- [ ] T164 [US7] Implement `database/seeders/{CategorySeeder,DemoSeeder,DatabaseSeeder}.php`: platform categories (roots with second-level children; seed products use second-level categories only), the three demo users (`is_demo`, `data-model.md` `User.demo_role`), seeded people for orders and subscribers (`is_demo` without `demo_role`, `@example.com` addresses, FR-049), an active demo store with products and stock; product images come from a curated list of free Unsplash photo URLs in `database/seeders/data/unsplash-images.php` (direct `images.unsplash.com` links, no API key, Unsplash License; one entry per seed product with `alt_text`), downloaded with `Http` and passed through `ImageProcessor` so stored keys stay `products/{store_id}/{uuid}`; the UUID is a deterministic UUIDv5 of store id, product slug and source URL (one URL can serve several products; FR-013's random names apply to vendor uploads) and the download is skipped when the object already exists (L4 for data, L2 for wiring)
 - [ ] T165 [US7] Implement `app/Domain/Demo/Actions/ResetDemoData.php` and the thin command `app/Console/Commands/ResetDemoData.php` (`demo:reset`) per research R17 (verify `queue:pause`/`queue:continue` in Laravel 13 with `search-docs`; else a cache flag checked by job middleware) and schedule it daily at 03:00 UTC with `withoutOverlapping()` in `routes/console.php`
+
+- [ ] T223 [P] [US7] Write `tests/Feature/Demo/PersonalDataMaskTest.php`: for the demo admin and demo vendor, real names, emails and addresses are hidden in users, stores, orders, alerts, payouts, subscribers and the CSV export, and `q` never finds them; `is_demo` people stay visible; the address of an order placed with a demo login is hidden; a real admin and a real vendor see everything (FR-049, PRD OQ-23)
+- [ ] T224 [US7] Implement `app/Domain/Demo/Support/PersonalDataMask.php` (research R22) and use it in the resources and search queries named in T223; resources built later (newsletter, T202) use it from the start, so T223 passes (L1)
 
 **Checkpoint**: quickstart scenario 10 passes.
 
@@ -433,23 +445,24 @@ processing order cannot be cancelled.
 
 **Level**: L1.
 
-- [ ] T169 [P] [US9] Write `tests/Feature/Orders/CancelPaidOrderTest.php`: each role cancels a `confirmed`/`paid`/`unfulfilled` order → `cancelled`, `refund_pending`, one `restock` movement, history reason `CUSTOMER_CANCELLED`/`VENDOR_CANCELLED`/`ADMIN_CANCELLED`, coupon not restored (AC1); `processing` or later → `409 ORDER_NOT_CANCELLABLE` (AC2); vendor cancel allowed on a suspended store; other store/user `404`; extend `tests/Unit/Policies/OrderPolicyTest.php` with the `cancel` ability per role (FR-033)
-- [ ] T170 [US9] Implement `app/Domain/Orders/Actions/CancelPaidOrder.php`: one transaction with `TransitionOrder` (status and payment axes) and `RestockOrder`; after commit `RefundOrder`; add the `cancel` ability (customer, vendor of the store, admin) to `app/Domain/Orders/Policies/OrderPolicy.php` (FR-033)
-- [ ] T171 [US9] Add `POST cancel` to `app/Http/Controllers/Api/Customer/OrderController.php`, `app/Http/Controllers/Api/Vendor/OrderController.php` (exempt from `EnsureStoreWritable`) and `app/Http/Controllers/Api/Admin/OrderController.php` so T169 passes
+- [ ] T169 [P] [US9] Write `tests/Feature/Orders/CancelPaidOrderTest.php`: each role cancels a `confirmed`/`paid`/`unfulfilled` order → `cancelled`, `refund_pending`, one `restock` movement, one `refund_debit` in the same transaction that stays when the refund later fails (FR-010, PRD OQ-21), history reason `CUSTOMER_CANCELLED`/`VENDOR_CANCELLED`/`ADMIN_CANCELLED`, coupon not restored (AC1); `processing` or later → `409 ORDER_NOT_CANCELLABLE` (AC2); on a suspended store the vendor gets `403 STORE_NOT_WRITABLE` while customer and admin can cancel (AC4); other store/user `404`; extend `tests/Unit/Policies/OrderPolicyTest.php` with the `cancel` ability per role (FR-033)
+- [ ] T170 [US9] Implement `app/Domain/Orders/Actions/CancelPaidOrder.php`: one transaction with `TransitionOrder` (status and payment axes), `RestockOrder` and `RecordRefundDebit` (T214); after commit `RefundOrder`; add the `cancel` ability (customer, vendor of the store, admin) to `app/Domain/Orders/Policies/OrderPolicy.php` (FR-033)
+- [ ] T171 [US9] Add `POST cancel` to `app/Http/Controllers/Api/Customer/OrderController.php`, `app/Http/Controllers/Api/Vendor/OrderController.php` (behind `EnsureStoreWritable`) and `app/Http/Controllers/Api/Admin/OrderController.php` so T169 passes
 
-**Checkpoint**: refund outcome (AC3) is already covered by T135.
+**Checkpoint**: refund outcome (AC3) is already covered by T135. The ledger invariant (SC-013) holds
+while a refund is pending, succeeded and failed.
 
 ---
 
 ## Phase 12: User Story 8 - Build and publish a branded landing page (Priority: P2)
 
-**Goal**: draft editing with seven validated section types, publish, and a theme (color + font).
+**Goal**: draft editing with eight validated section types, publish, and a theme (color + font).
 
 **Independent Test**: edit a draft, public page unchanged; publish; only this store revalidates.
 
 **Level**: L2.
 
-- [ ] T172 [P] [US8] Write `tests/Feature/StorePages/PageDraftTest.php`: saving changes only `draft_sections` (AC1); each section type rejects a missing required field, over-length text, unknown type and > 20 sections with errors keyed `sections.N.props.field` (AC3); `product_ids`/`image_key` of another store rejected; markup stored as plain text and returned unchanged for escaping (AC4)
+- [ ] T172 [P] [US8] Write `tests/Feature/StorePages/PageDraftTest.php`: saving changes only `draft_sections` (AC1); each section type rejects a missing required field, over-length text, unknown type and > 20 sections with errors keyed `sections.N.props.field` (AC3); `product_grid` accepted and `text` rejected; `cta_label` without `cta_href` (and the reverse) rejected; `product_ids`/`image_key` of another store rejected; markup stored as plain text and returned unchanged for escaping (AC4)
 - [ ] T173 [P] [US8] Write `tests/Feature/StorePages/PublishPageTest.php`: publish copies draft to published, sets `published_at`, dispatches revalidation for this store only (AC2)
 - [ ] T174 [P] [US8] Write `tests/Feature/Stores/StoreThemeTest.php`: `primary_color` not `#RRGGBB` or font not in `config('commerce.fonts')` (set in the test; the list comes from `COMMERCE_FONTS`) `422`; valid theme saved and revalidated (AC5, FR-019)
 - [ ] T175 [US8] Implement `app/Domain/StorePages/SectionSchemas.php`: validation rules per type exactly as `data-model.md` §StorePage section table (`StorePage.draft_sections`), plus the tenant check for ids
@@ -505,12 +518,21 @@ queued.
 **Level**: L3.
 
 - [ ] T190 [P] [US12] Write `tests/Feature/Orders/CustomerOrderHistoryTest.php`: orders across stores newest first with store name, `CH-` number, totals and three statuses (AC1); detail with items and history; another user's number `404`
-- [ ] T191 [P] [US12] Write `tests/Feature/Reporting/VendorStatsTest.php`: revenue from confirmed orders excluding refunded; orders by status; best sellers ≤ 10; low stock available ≤ 5; date range; only own store
-- [ ] T192 [P] [US12] Write `tests/Feature/Reporting/PlatformStatsTest.php`: sales volume, orders count, `commission_gross_cents` excluding refunded fees (AC2), top stores ≤ 10
-- [ ] T193 [P] [US12] Write `tests/Feature/Notifications/TransactionalEmailsTest.php` with `Mail::fake()`: order confirmed, cancelled/refunded, store approved and rejected (with reason) are queued after commit to the right recipient; nothing sent when the transaction rolls back (FR-040)
+- [ ] T191 [P] [US12] Write `tests/Feature/Reporting/VendorStatsTest.php`: revenue from confirmed orders, so cancelled ones never count; orders by status; best sellers ≤ 10; low stock available ≤ 5; date range; only own store
+- [ ] T192 [P] [US12] Write `tests/Feature/Reporting/PlatformStatsTest.php`: sales volume (with shipping and tax), orders count and `commission_gross_cents`, all without cancelled orders whatever their refund status (AC2, PRD OQ-32); all time without a range; top stores ≤ 10
+- [ ] T193 [P] [US12] Write `tests/Feature/Notifications/TransactionalEmailsTest.php` with `Mail::fake()`: order confirmed, refunded, refund delayed (failed), store approved and rejected (with reason) are queued after commit to the right recipient; cancelling alone, suspending and reactivating queue nothing; in production nothing goes to `is_demo` users (PRD OQ-33); nothing sent when the transaction rolls back (FR-040)
 - [ ] T194 [US12] Add `GET /api/orders` and `GET /api/orders/{number}` to `app/Http/Controllers/Api/Customer/OrderController.php` with `app/Http/Resources/OrderSummaryResource.php` so T190 passes
 - [ ] T195 [P] [US12] Implement `app/Domain/Reporting/Queries/{VendorStats,PlatformStats}.php`, `app/Http/Controllers/Api/Vendor/StatsController.php` and `app/Http/Controllers/Api/Admin/StatsController.php` so T191–T192 pass
-- [ ] T196 [US12] Implement mailables `app/Mail/{OrderConfirmed,OrderCancelled,OrderRefunded,StoreApproved,StoreRejected}.php` with Markdown views in `resources/views/mail/`, queued `afterCommit()` from `CheckoutSessionCompleted`, `CancelPaidOrder`, `RefundUpdated` and `ChangeStoreStatus`, so T193 passes (research R18)
+- [ ] T196 [US12] Implement mailables `app/Mail/{OrderConfirmed,OrderRefunded,OrderRefundDelayed,StoreApproved,StoreRejected}.php` with Markdown views in `resources/views/mail/`, queued `afterCommit()` from `CheckoutSessionCompleted`, `RefundUpdated` and `ChangeStoreStatus`, so T193 passes (research R18)
+
+---
+
+### Account emails (US-AUTH-01, US-AUTH-04; P2, decided 2026-12-12)
+
+- [ ] T225 [P] Write `tests/Feature/Identity/PasswordResetTest.php`: `202` with the same body for known, unknown and demo addresses, a link only for the first; token works once and for 30 minutes; reset deletes all tokens of the user; throttle `auth` (FR-046)
+- [ ] T226 Implement `POST /api/auth/forgot-password` and `/reset-password` with Laravel's password broker (`expire` 30 in `config/auth.php`), a link to the frontend page and the mailable, so T225 passes (research R23) (L1)
+- [ ] T227 [P] Write `tests/Feature/Identity/EmailCodeTest.php`: a code is sent after registration and after an email change; right code sets `email_verified_at`; wrong, older, expired (15 minutes) or after 5 wrong tries `422`; buying and opening a store work without confirming (FR-004)
+- [ ] T228 Implement `app/Domain/Identity/Actions/{SendEmailCode,ConfirmEmail}.php`, `POST /api/auth/email/code` and `/confirm`, the mailable and `email_verified_at` in `MeResource`, so T227 passes (research R23) (L1)
 
 ---
 
@@ -525,7 +547,7 @@ vendor cannot see the list.
 **Level**: L3.
 
 - [ ] T197 [P] [US13] Write `tests/Feature/Newsletter/SubscribeTest.php`: new, duplicate and returning emails all `202 accepted` (AC1); honeypot hit `202` with nothing stored; email lower-cased (`data-model.md` `NewsletterSubscriber.email`); resubscribe clears `NewsletterSubscriber.unsubscribed_at`; `user_id` set when logged in; missing consent `422`; unsellable store `404 STORE_UNAVAILABLE`; throttle `newsletter`
-- [ ] T198 [P] [US13] Write `tests/Feature/Newsletter/UnsubscribeTest.php`: valid signature `GET` shows store and email, `POST` unsubscribes (also for unknown/already unsubscribed); tampered signature `403` (AC2)
+- [ ] T198 [P] [US13] Write `tests/Feature/Newsletter/UnsubscribeTest.php`: valid signature `GET` shows store and email, `POST` unsubscribes (also for unknown/already unsubscribed); both work for a suspended store, and for a deleted one with `store: null` (AC4); throttle `unsubscribe`; tampered signature `403` (AC2)
 - [ ] T199 [P] [US13] Write `tests/Feature/Newsletter/VendorSubscribersTest.php`: list and CSV contain only the vendor's active subscribers with `email,subscribed_at,unsubscribe_url` (AC3)
 - [ ] T200 [US13] Implement `app/Domain/Newsletter/Support/UnsubscribeSignature.php` (HMAC over store id and email with the app key, `hash_equals` check) and `app/Domain/Newsletter/Actions/{SubscribeToNewsletter,UnsubscribeFromNewsletter}.php`
 - [ ] T201 [US13] Implement `app/Http/Requests/Newsletter/SubscribeRequest.php`, `app/Http/Controllers/Api/Public/NewsletterController.php` (subscribe, unsubscribe show/confirm) so T197–T198 pass
@@ -563,9 +585,12 @@ vendor cannot see the list.
   - US6 suspension uses `ExpireOrder` (US1) and the order reads (US5);
   - US7 seeds data for every earlier story.
 - **MVP Proof (Phase 10)**: needs all P1 stories.
+- **Decisions of 2026-12-12** (T217–T228, PRD OQ-21 to OQ-35): T217–T220 change code that is already
+  built, so do them before the story that uses it next. T221–T222 and T225–T228 are P2 and need no
+  other P2 story. T223 needs T147, T154 and T164.
 - **P2 stories (Phases 11–16)**: need Phase 10. They are independent of each other except:
   US10 edits `StartCheckout`/`ExpireOrder` (do not run in parallel with US9 if both touch
-  `CancelPaidOrder` tests); US12 emails hook into US9 (`CancelPaidOrder`) and US5 handlers.
+  `CancelPaidOrder` tests); US12 emails hook into the US5 handlers.
 - **Polish (Phase 17)**: needs the stories it covers.
 
 ### Within Each Story

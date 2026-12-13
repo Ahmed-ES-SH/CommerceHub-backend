@@ -2,6 +2,7 @@
 
 namespace App\Domain\Catalog\Queries;
 
+use App\Domain\Stores\Exceptions\StoreUnavailable;
 use App\Domain\Stores\Models\Store;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
@@ -20,11 +21,7 @@ class FindPublicStore
         }
 
         if (! $store->canSell()) {
-            throw new ApiException(
-                ErrorCode::StoreUnavailable,
-                'This store is currently unavailable.',
-                ['store' => ['slug' => $store->slug, 'name' => $store->name]],
-            );
+            throw new StoreUnavailable($store);
         }
 
         return $store;

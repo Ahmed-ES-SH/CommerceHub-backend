@@ -2,6 +2,7 @@
 
 namespace App\Domain\Catalog\Models;
 
+use App\Domain\Catalog\Enums\ProductStatus;
 use App\Domain\Catalog\Enums\VariantStatus;
 use App\Domain\Stores\Models\Store;
 use App\Support\Casts\JsonObject;
@@ -48,6 +49,27 @@ class ProductVariant extends Model
     public function available(): int
     {
         return $this->on_hand - $this->reserved;
+    }
+
+    /**
+     * Whether shoppers can see the variant: it and its product are both active. Needs `product`
+     * loaded; whether the store can sell is Store::canSell().
+     */
+    public function isListed(): bool
+    {
+        return $this->status === VariantStatus::Active && $this->product->status === ProductStatus::Active;
+    }
+
+    /**
+     * The option values in the order of their names, e.g. "Red / M" for color and size; empty for
+     * a simple product. PostgreSQL does not keep the key order of a jsonb object.
+     */
+    public function label(): string
+    {
+        $options = $this->getAttribute('attributes');
+        ksort($options, SORT_STRING | SORT_FLAG_CASE);
+
+        return implode(' / ', $options);
     }
 
     /**

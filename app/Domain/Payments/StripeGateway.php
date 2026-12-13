@@ -5,11 +5,14 @@ namespace App\Domain\Payments;
 use App\Domain\Payments\Data\CheckoutSessionRequest;
 use App\Domain\Payments\Data\ExpireSessionRequest;
 use App\Domain\Payments\Data\RefundRequest;
+use App\Domain\Payments\Exceptions\CheckoutSessionCompleted;
 use App\Domain\Payments\Exceptions\InvalidWebhookEvent;
 use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
 use Closure;
+use Stripe\Checkout\Session;
 use Stripe\Event;
 use Stripe\Exception\ApiErrorException;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\Exception\SignatureVerificationException;
 use Stripe\Exception\UnexpectedValueException;
 use Stripe\StripeClient;
@@ -55,15 +58,43 @@ class StripeGateway
     }
 
     /**
+     * Closes the session so it can no longer be paid. A session that already expired is fine.
+     *
+     * @throws CheckoutSessionCompleted when the shopper has already paid
      * @throws PaymentProviderUnavailable
      */
     public function expireCheckoutSession(ExpireSessionRequest $request): void
     {
-        $this->call(fn () => $this->stripe->checkout->sessions->expire(
-            $request->checkoutSessionId,
-            null,
-            ['idempotency_key' => $request->idempotencyKey],
-        ));
+        try {
+            $this->call(fn () => $this->stripe->checkout->sessions->expire(
+                $request->checkoutSessionId,
+                null,
+                ['idempotency_key' => $request->idempotencyKey],
+            ));
+        } catch (PaymentProviderUnavailable $exception) {
+            if (! $exception->getPrevious() instanceof InvalidRequestException) {
+                throw $exception;
+            }
+
+            $this->ensureSessionExpired($request->checkoutSessionId, $exception);
+        }
+    }
+
+    /**
+     * Stripe refuses to expire a session that is not open; its status says which way it ended.
+     *
+     * @throws CheckoutSessionCompleted
+     * @throws PaymentProviderUnavailable
+     */
+    private function ensureSessionExpired(string $checkoutSessionId, PaymentProviderUnavailable $refusal): void
+    {
+        $session = $this->call(fn () => $this->stripe->checkout->sessions->retrieve($checkoutSessionId));
+
+        match ($session->status) {
+            Session::STATUS_EXPIRED => null,
+            Session::STATUS_COMPLETE => throw new CheckoutSessionCompleted($refusal),
+            default => throw $refusal,
+        };
     }
 
     /**

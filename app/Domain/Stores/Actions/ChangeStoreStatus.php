@@ -10,6 +10,7 @@ use App\Domain\Stores\Models\StoreStatusChange;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
 use App\Support\Jobs\RevalidateStorefront;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -21,7 +22,10 @@ use Illuminate\Support\Facades\DB;
 class ChangeStoreStatus
 {
     /**
-     * @throws ApiException ILLEGAL_TRANSITION or VALIDATION_FAILED
+     * @param  CarbonInterface|null  $expectedUpdatedAt  the moment the admin read the store; when given
+     *                                                   and the locked row moved on, the change is refused
+     *
+     * @throws ApiException ILLEGAL_TRANSITION, STORE_CHANGED or VALIDATION_FAILED
      */
     public function handle(
         Store $store,
@@ -29,14 +33,17 @@ class ChangeStoreStatus
         StoreActorType $actorType,
         ?User $actor = null,
         ?string $reason = null,
+        ?CarbonInterface $expectedUpdatedAt = null,
     ): Store {
-        DB::transaction(function () use ($store, $to, $actorType, $actor, $reason): void {
+        DB::transaction(function () use ($store, $to, $actorType, $actor, $reason, $expectedUpdatedAt): void {
             $locked = Store::query()->lockForUpdate()->findOrFail($store->id);
             $from = $locked->status;
 
             $normalizedReason = filled($reason) ? trim($reason) : null;
 
-            $this->validateTransition($locked, $to, $normalizedReason);
+            $this->validateTransition($locked, $to);
+            $this->validateStoreUnchanged($locked, $expectedUpdatedAt);
+            $this->validateReason($to, $normalizedReason);
             $this->updateStoreColumns($locked, $to, $actor, $normalizedReason);
             $locked->save();
 
@@ -79,9 +86,9 @@ class ChangeStoreStatus
     }
 
     /**
-     * @throws ApiException ILLEGAL_TRANSITION or VALIDATION_FAILED
+     * @throws ApiException ILLEGAL_TRANSITION
      */
-    private function validateTransition(Store $store, StoreStatus $to, ?string $reason): void
+    private function validateTransition(Store $store, StoreStatus $to): void
     {
         if (! $store->status->canTransitionTo($to)) {
             throw new ApiException(
@@ -89,7 +96,37 @@ class ChangeStoreStatus
                 "Store {$store->id}: status cannot move from {$store->status->value} to {$to->value}.",
             );
         }
+    }
 
+    /**
+     * The store must still be the one the admin read (FR-006). Whole seconds are compared, because
+     * the database and the JSON both hold seconds and the time zone of the request is irrelevant.
+     *
+     * @throws ApiException STORE_CHANGED
+     */
+    private function validateStoreUnchanged(Store $store, ?CarbonInterface $expectedUpdatedAt): void
+    {
+        if ($expectedUpdatedAt === null) {
+            return;
+        }
+
+        $updatedAt = $store->updated_at;
+
+        if ($updatedAt !== null && $updatedAt->timestamp === $expectedUpdatedAt->timestamp) {
+            return;
+        }
+
+        throw new ApiException(
+            ErrorCode::StoreChanged,
+            "Store {$store->id}: it changed after it was read.",
+        );
+    }
+
+    /**
+     * @throws ApiException VALIDATION_FAILED
+     */
+    private function validateReason(StoreStatus $to, ?string $reason): void
+    {
         if ($to === StoreStatus::Rejected && $reason === null) {
             throw new ApiException(ErrorCode::ValidationFailed, 'A rejection needs a reason.');
         }

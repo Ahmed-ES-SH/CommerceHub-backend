@@ -3,6 +3,7 @@
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Identity\Models\User;
+use App\Domain\Stores\Models\Store;
 use App\Support\ImageProcessor;
 use App\Support\Jobs\DeleteStoredObjects;
 use Illuminate\Http\UploadedFile;
@@ -206,5 +207,53 @@ describe('US3 AC4 FR-013 product images', function () {
         foreach ($paths as $path) {
             Storage::disk('images')->assertMissing($path);
         }
+    });
+
+    it('accepts eight images and rejects the ninth', function () {
+        $product = Product::factory()->create();
+        $owner = User::findOrFail($product->store->owner_id);
+
+        for ($index = 0; $index < 8; $index++) {
+            $this->actingAs($owner)
+                ->post("/api/vendor/products/{$product->id}/images", ['image' => UploadedFile::fake()->image('photo.jpg', 600, 400)])
+                ->assertCreated();
+        }
+
+        $filesBefore = Storage::disk('images')->allFiles();
+
+        $this->actingAs($owner)
+            ->post("/api/vendor/products/{$product->id}/images", ['image' => UploadedFile::fake()->image('photo.jpg', 600, 400)])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('image');
+
+        expect($product->images()->count())->toBe(8)
+            ->and(Storage::disk('images')->allFiles())->toEqual($filesBefore);
+        $this->assertDatabaseCount('product_images', 8);
+    });
+
+    it('does not count the images of another product', function () {
+        $store = Store::factory()->active()->create();
+        $product = Product::factory()->for($store)->create();
+        $otherProduct = Product::factory()->for($store)->create();
+        $owner = User::findOrFail($store->owner_id);
+
+        for ($index = 0; $index < 8; $index++) {
+            $this->actingAs($owner)
+                ->post("/api/vendor/products/{$product->id}/images", ['image' => UploadedFile::fake()->image('photo.jpg', 600, 400)])
+                ->assertCreated();
+        }
+
+        $this->actingAs($owner)
+            ->post("/api/vendor/products/{$product->id}/images", ['image' => UploadedFile::fake()->image('photo.jpg', 600, 400)])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('image');
+
+        $this->actingAs($owner)
+            ->post("/api/vendor/products/{$otherProduct->id}/images", ['image' => UploadedFile::fake()->image('photo.jpg', 600, 400)])
+            ->assertCreated();
+
+        expect($product->images()->count())->toBe(8)
+            ->and($otherProduct->images()->count())->toBe(1);
     });
 });

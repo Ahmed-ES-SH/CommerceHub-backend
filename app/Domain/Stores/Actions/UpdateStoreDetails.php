@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 class UpdateStoreDetails
 {
     /**
-     * @param  array{name?: string, description?: ?string}  $attributes
+     * @param  array{name?: string, description?: string}  $attributes
      */
     public function handle(Store $store, array $attributes): Store
     {

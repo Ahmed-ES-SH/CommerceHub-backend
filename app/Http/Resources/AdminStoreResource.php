@@ -15,7 +15,7 @@ use Illuminate\Http\Resources\MissingValue;
 class AdminStoreResource extends JsonResource
 {
     /**
-     * @return array{id: int, slug: string, name: string, description: ?string, status: string, rejection_reason: ?string, submitted_at: ?string, reviewed_at: ?string, reviewed_by: ?int, can_sell: bool, is_demo: bool, owner: array{id: int, name: string, email: string}|MissingValue}
+     * @return array{id: int, slug: string, name: string, description: ?string, status: string, rejection_reason: ?string, submitted_at: ?string, reviewed_at: ?string, updated_at: ?string, reviewed_by: ?int, can_sell: bool, is_demo: bool, owner: array{id: int, name: string, email: string}|MissingValue}
      */
     public function toArray(Request $request): array
     {
@@ -28,6 +28,7 @@ class AdminStoreResource extends JsonResource
             'rejection_reason' => $this->rejection_reason,
             'submitted_at' => $this->submitted_at?->toIso8601String(),
             'reviewed_at' => $this->reviewed_at?->toIso8601String(),
+            'updated_at' => $this->updated_at?->toIso8601String(),
             'reviewed_by' => $this->reviewed_by,
             'can_sell' => $this->canSell(),
             'is_demo' => $this->is_demo,

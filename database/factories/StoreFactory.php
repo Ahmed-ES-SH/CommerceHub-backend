@@ -5,6 +5,7 @@ namespace Database\Factories;
 use App\Domain\Identity\Models\User;
 use App\Domain\Stores\Enums\StoreStatus;
 use App\Domain\Stores\Models\Store;
+use App\Domain\Stores\Support\StoreLimits;
 use Illuminate\Database\Eloquent\Factories\Attributes\UseModel;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
@@ -26,8 +27,9 @@ class StoreFactory extends Factory
 
         return [
             'owner_id' => User::factory(),
-            'name' => Str::limit($name, 110, ''),
+            'name' => rtrim(mb_substr($name, 0, StoreLimits::MAX_NAME_LENGTH)),
             'slug' => Str::slug(Str::limit($name, 60, '')).'-'.Str::lower(Str::random(6)),
+            'description' => fake()->sentence(),
             'status' => StoreStatus::Pending,
             'submitted_at' => now(),
         ];

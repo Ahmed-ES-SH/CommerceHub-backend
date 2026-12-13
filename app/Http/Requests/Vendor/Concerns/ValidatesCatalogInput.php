@@ -28,8 +28,8 @@ trait ValidatesCatalogInput
      */
     protected function validateAttributeKeysAndValues(Validator $validator, array $attributes, string $errorKey): bool
     {
-        if (count($attributes) > CatalogLimits::MAX_ATTRIBUTES) {
-            $validator->errors()->add($errorKey, 'A variant may have at most '.CatalogLimits::MAX_ATTRIBUTES.' attributes.');
+        if (count($attributes) > CatalogLimits::MAX_OPTION_NAMES) {
+            $validator->errors()->add($errorKey, 'A variant may have at most '.CatalogLimits::MAX_OPTION_NAMES.' attributes.');
 
             return false;
         }

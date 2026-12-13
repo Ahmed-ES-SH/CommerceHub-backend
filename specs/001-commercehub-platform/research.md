@@ -218,8 +218,9 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
 ## R18. Email
 
 - **Decision**: Laravel mailables queued after commit; `mailpit` locally, Resend transport in
-  production (`resend/resend-php`). P1 scope: order confirmation, cancellation/refund, store
-  approved/rejected. Never to newsletter subscribers.
+  production (`resend/resend-php`). P1 scope: order confirmation, refund completed, refund delayed
+  (failed), store approved/rejected, password reset, confirmation code. Cancelling sends nothing by
+  itself. Never to newsletter subscribers, and in production never to `is_demo` users (PRD OQ-33).
 
 ## R19. `cart_hash`
 
@@ -240,17 +241,39 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
 - **Decision**: owner decision 2026-12-09. A store's money is an append-only ledger
   (`vendor_ledger_entries`, schema v6) owned by a new `Ledger` module: `sale_credit` when payment
   confirms an order (vendor share = `grand_total_cents − platform_fee_cents`, available after
-  `vendor_funds_hold_days` = 7), `refund_debit` when that order's refund succeeds, `payout_debit`
-  when an admin records a payout (`vendor_payouts`). Balances are sums over the ledger, split by
+  `vendor_funds_hold_days` = 7), `refund_debit` in the transaction that cancels the paid order
+  (PRD OQ-21, 2026-12-12), `payout_debit` when an admin records a payout (`vendor_payouts`). Balances are sums over the ledger, split by
   `available_at`, never stored. Unique `(order_id, type)` and per-payout indexes make credits and
   debits idempotent under webhook replays; `RecordVendorPayout` locks the store row so two payouts
   cannot both pass the available-balance check.
 - **Rationale**: an append-only ledger with a hold period is how marketplaces account for seller
   money (it survives refunds after payout, gives an audit trail per movement and needs no
   reconciliation job). Payouts are recorded, not sent, because no money leaves the test account.
+  Debiting at cancellation instead of at refund success means a pending or failed refund can never be
+  paid out to the seller.
 - **Alternatives**: a stored `balance_cents` column on `stores` (needs locking on every order and
   drifts from history); balance computed from orders on read (no audit trail of payouts, refunds
   after payout are invisible).
+
+---
+
+## R22. Hiding real people from the demo accounts
+
+- **Decision**: one `Demo\Support\PersonalDataMask`, used by the resources that show people. It looks
+  at the viewer's `demo_role` and the person's `is_demo`. Seeded people are `is_demo` users without a
+  `demo_role`, so no schema change is needed (PRD OQ-23, 2026-12-12).
+- **Rationale**: anyone can sign in with the demo accounts, and real visitors can register, order from
+  the demo store and subscribe. Doing it in the resources keeps the data out of the response.
+- **Alternatives**: hiding it in the page (the browser still receives it); hiding everyone (the demo
+  would look empty).
+
+## R23. Password reset and email confirmation
+
+- **Decision**: Laravel's password broker with a 30-minute token for the reset; a 6-digit code, stored
+  hashed in the cache for 15 minutes, for confirming an email. The BFF calls both; the links open
+  frontend pages (PRD OQ-26, 2026-12-12).
+- **Rationale**: the framework covers the reset, and a short-lived code needs no table.
+- **Alternatives**: signed confirmation links (the built page asks for a code).
 
 ---
 

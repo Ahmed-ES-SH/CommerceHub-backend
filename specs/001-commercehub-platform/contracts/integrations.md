@@ -25,8 +25,8 @@ There is one Stripe account and no Stripe Connect (owner decision 2026-12-09, re
 | `checkout.session.async_payment_succeeded` | Same as completed (defensive) | §12.2 |
 | `checkout.session.async_payment_failed` | Release, `expired/failed`, `ASYNC_PAYMENT_FAILED` | US-CHK-04 |
 | `checkout.session.expired` | Release, release coupon, `expired/unpaid`, `SESSION_EXPIRED` (no-op if already expired) | US-CHK-04 |
-| `charge.refunded`, `refund.updated` (succeeded) | `refund_pending → refunded`, `refunded_at`; `refund_debit` ledger entry when the order has a `sale_credit` | US-ORD-03 AC3, FR-010 |
-| `refund.updated` / `refund.failed` (failed) | `refund_pending → refund_failed`, reason stored, alert `refund_failed` | US-ORD-03 AC3 |
+| `charge.refunded`, `refund.updated` (succeeded) | `refund_pending → refunded`, `refunded_at`; refund email. No ledger entry: `CancelPaidOrder` already wrote it | US-ORD-03 AC3, FR-010 |
+| `refund.updated` / `refund.failed` (failed) | `refund_pending → refund_failed`, reason stored, alert `refund_failed`, "refund delayed" email. The ledger does not change | US-ORD-03 AC3 |
 
 Refund event type names are confirmed against the installed `stripe-php` version and the Stripe API
 version when the refund handler is built (T143).

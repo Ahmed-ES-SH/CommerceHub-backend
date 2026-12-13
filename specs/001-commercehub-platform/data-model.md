@@ -44,6 +44,13 @@ tasks.md call the same items P1 and P2.
 - **Rules**: email trimmed and lower-cased before save (DB CHECK `email = lower(email)`); password
   hashed; `demo_role` only when `is_demo` (DB `users_demo_role_flag_check`); one user per demo role
   (DB `users_demo_role_unique`).
+- **Seeded people**: `is_demo = true` with `demo_role = null` (the DB allows it). `is_demo` therefore
+  means "not a real person"; `demo_role` names the three accounts anyone can sign in with.
+- **Email confirmation** (App): `email_verified_at` is null after registration and after an email
+  change. The 6-digit code is stored hashed in the cache for 15 minutes, one per user; a new code
+  replaces the old one, and 5 wrong tries end it. No role or rule depends on `email_verified_at`.
+- **Password reset** (App): Laravel's broker with `password_reset_tokens`, 30 minutes, single use.
+- **Sessions**: a password change deletes the user's other tokens; a reset deletes all of them.
 - **Relations**: `hasOne Store` (via `owner_id`), `hasMany CartItem`, `hasMany Order`,
   `hasMany UserAddress` (P2).
 
@@ -53,6 +60,8 @@ tasks.md call the same items P1 and P2.
   `submitted_at`, `reviewed_at`, `reviewed_by`, `logo_object_key`, `theme` (`primary_color`,
   `font`), `is_demo`, `is_sandbox`. No payment-provider fields: every payment goes to the platform
   account and the store's money is its ledger (schema v6, owner decision 2026-12-09).
+- **Limits** (App; schema v6 allows more): `name` ≤ 20, `description` required and ≤ 2000. `slug` is set
+  at creation and never changes (PRD OQ-25).
 - **Rules**: one store per owner (DB unique `owner_id`; App returns `422 STORE_ALREADY_EXISTS`);
   rejected requires reason (DB); non-pending requires `reviewed_at` (DB); theme color `#RRGGBB` (DB) and font key in `config('commerce.fonts')` (App; the frontend owns the font list and the backend mirrors
   its keys).
@@ -60,7 +69,13 @@ tasks.md call the same items P1 and P2.
   Query scope `sellable()` mirrors it for lists (uses `stores_sellable_index`) and excludes
   `is_sandbox`. These two are the only places the rule is written.
 - **Writable**: `Store::isWritable()` = `status !== Suspended`; `EnsureStoreWritable` blocks vendor
-  mutations except fulfillment updates when false (`403 STORE_NOT_WRITABLE`).
+  mutations except fulfillment updates when false (`403 STORE_NOT_WRITABLE`). Cancelling an order is
+  blocked too.
+- **Delete** (App, `DeleteStore`): only without orders, payouts and ledger entries (DB `ON DELETE
+  RESTRICT` backs it), else `409 STORE_HAS_HISTORY`. Products, page, coupons, history and subscribers
+  cascade; image and logo files are deleted after commit.
+- **Review race**: approve and reject send the `updated_at` the admin read. Under the row lock a
+  different value answers `409 STORE_CHANGED`.
 
 #### Store status machine (`StoreStatus`)
 
@@ -70,8 +85,8 @@ tasks.md call the same items P1 and P2.
 | `pending` | `active` | admin | revalidate home + store; approval email (P1) |
 | `pending` | `rejected` | admin (reason required) | rejection email (P1) |
 | `rejected` | `pending` | vendor (resubmit; max 3 per 24 h counted from history) | `submitted_at = now()` |
-| `active` | `suspended` | admin (reason) | expire pending orders (`STORE_SUSPENDED`), revalidate |
-| `suspended` | `active` | admin | revalidate |
+| `active` | `suspended` | admin (reason required, ≤ 1000) | expire pending orders (`STORE_SUSPENDED`), revalidate; no email |
+| `suspended` | `active` | admin | revalidate; no email |
 
 All changes go through `Stores\Actions\ChangeStoreStatus`, which updates `stores` and inserts one
 `store_status_history` row in one transaction. DB `store_status_history_transition_check` rejects
@@ -85,22 +100,29 @@ any other pair.
 
 | Type | Props (all text plain, escaped on render) |
 |---|---|
-| `hero` | `heading` (≤120, required), `subheading` (≤240), `cta_label` (≤40), `cta_href` (relative path or `/s/{slug}/…`), `image_key` (optional product image key of this store) |
-| `featured_products` | `heading` (≤120), `product_ids` (1–12 ids, active products of this store) |
-| `categories_grid` | `heading` (≤120), `category_ids` (1–12 global category ids) |
+| `hero` | `heading` (≤80, required), `subheading` (≤240, required), `cta_label` (≤40), `cta_href` (relative path or `/s/{slug}/…`), `image_key` (optional product image key of this store) |
+| `featured_products` | `heading` (≤60, required), `product_ids` (1–8 ids, active products of this store) |
+| `product_grid` | `heading` (≤60, required), `lede` (≤200), `show_filter` (boolean, default true) |
+| `categories_grid` | `heading` (≤120), `category_ids` (1–12 global category ids, required) |
 | `banner` | `text` (≤200, required), `cta_label` (≤40), `cta_href` (relative) |
 | `text_image` | `heading` (≤120), `body` (≤2000, required), `image_key` (optional), `image_side` (`left`/`right`) |
-| `faq` | `heading` (≤120), `items` (1–20 × `{question ≤200, answer ≤1000}`) |
-| `newsletter_cta` | `heading` (≤120), `body` (≤500), `button_label` (≤40) |
+| `faq` | `heading` (≤120), `items` (1–20 × `{question ≤200, answer ≤1000}`, both required) |
+| `newsletter_cta` | `heading` (≤60, required), `body` (≤240, required), `button_label` (≤30, required) |
 
 - **Rules**: max 20 sections; unknown `type` rejected; no field accepts HTML; ids in props must
-  belong to the vendor's store (tenant check).
+  belong to the vendor's store (tenant check). `cta_label` and `cta_href` come together or not at all.
+  `image_side` needs an `image_key`. Lengths are counted after trimming. The limits match the built
+  storefront, which skips a section that breaks them (PRD OQ-27).
+- `product_grid` lists every active product. `text_image` without `image_key` is the plain text
+  section; there is no separate `text` type. Photos are always product images of the store.
+- **Default page** (`CreateStore`): `hero` (store name, start of the description) and `product_grid`.
 
 ### Category (Catalog)
 
 - Two levels via generated `level`/`parent_level` and composite FK (DB rejects a third level).
 - Products attach only to active level-2 categories (see Product).
 - `slug` unique; `(parent_id, name)` unique with `NULLS NOT DISTINCT`. Admin-only writes.
+- Without a `sort_order`, a new category goes to the end of its level.
 
 ### Product (Catalog)
 
@@ -110,6 +132,8 @@ any other pair.
 - **Rules**: `archived_at` set iff archived (DB); approved featured requires `featured_at` (DB);
   delete allowed only if no `order_items` reference any variant, otherwise archive (App; DB
   `ON DELETE RESTRICT` on `order_items_variant_foreign` backs it).
+- **Limits** (App, `CatalogLimits`): ≤ 3 option names across the product's variants, ≤ 50 active
+  variants, ≤ 8 images. An active product needs no image (PRD OQ-28).
 - **Category** (`Product.category_id`): must be an active level-2 category (App only; owner decision
   2026-12-09). Schema v6, like v5, has a plain FK, so the database does not check the
   level; see plan.md Complexity Tracking.
@@ -217,8 +241,8 @@ sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
 | Session completed (order expired) | — | lock, `paid → refund_pending` (status stays `expired`), history (`ORDER_NOT_PAYABLE`) | refund job, alert `auto_refund_order_not_payable` |
 | Session expired / async failed | — | release stock, release coupon, `expired` with reason | — |
 | Store suspended | Stripe expire each pending session (queued job per order) | per order: release, release coupon, `expired`/`STORE_SUSPENDED` | revalidate |
-| Cancel paid order (P1) | — | `cancelled`, `refund_pending`, restock, history (role reason) | refund job (`refund-order-{id}`), email |
-| Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`) | alert `refund_failed` on failure; email on success |
+| Cancel paid order (P1) | — | `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`); no email yet |
+| Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`) | refund email on success; alert `refund_failed` and "refund delayed" email on failure. Never a ledger entry |
 
 ### OrderItem (Orders)
 
@@ -246,7 +270,7 @@ of an order is `grand_total_cents − platform_fee_cents`.
 | `type` | `amount_cents` | Written by | `available_at` |
 |---|---|---|---|
 | `sale_credit` | `+` vendor share | the payment handler that confirms the order (US1), same transaction | `paid_at + vendor_funds_hold_days` |
-| `refund_debit` | `−` the order's `sale_credit` amount | the refund-succeeded handler (US5/US9), only when the order has a `sale_credit` | the later of now and the credit's `available_at` |
+| `refund_debit` | `−` the order's `sale_credit` amount | `CancelPaidOrder` (US9), same transaction as the cancellation (PRD OQ-21) | the later of now and the credit's `available_at` |
 | `payout_debit` | `−` payout amount | `RecordVendorPayout` (admin, US6), with its `vendor_payouts` row | now |
 
 - **DB**: sign by type (`vendor_ledger_entries_sign_check`); `sale_credit`/`refund_debit` carry an
@@ -264,7 +288,9 @@ of an order is `grand_total_cents − platform_fee_cents`.
   `payout_debit` in one transaction. Money is not sent anywhere: the payout records a transfer made
   outside the platform.
 - A late payment on an expired order never confirms it, so it gets no `sale_credit` and its
-  automatic refund writes no `refund_debit`.
+  automatic refund writes no `refund_debit`. The same holds for an amount mismatch.
+- A failed refund leaves the `refund_debit` in place: the order stays cancelled and the seller is not
+  paid for it. `refund_failed` is final; the admin repays the shopper outside the platform.
 
 ### AdminAlert (Alerts)
 
@@ -273,11 +299,30 @@ required, DB), `webhook_processing_failed` (order optional). One open alert per 
 (DB partial unique); raised with `insertOrIgnore` after commit. `message` ≤ 500 chars, no secrets.
 Resolve sets `resolved_at`, `resolved_by`, `resolution_note`.
 
+### Hidden personal data for demo viewers (Demo)
+
+When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of everyone who is not
+`is_demo` (FR-049, PRD OQ-23). It happens in the API, never only in the page.
+
+| Data | Sent instead |
+|---|---|
+| Name (also a recipient's) | first letter of each word and dots, for example `O••• K•••` |
+| Email | first letter and dots, `o•••@•••` |
+| Address and phone | `city` and `country` only |
+
+- Covers users, store owners, customers, the people who resolved alerts or recorded payouts,
+  subscribers and the CSV export (there without the unsubscribe link). A subscriber without an account
+  counts as seeded only with an `@example.com` address.
+- An order placed with one of the three demo logins keeps its address hidden too, because a visitor may
+  have typed a real one.
+- `q` filters never match a hidden name or email.
+
 ### NewsletterSubscriber (Newsletter)
 
 `UNIQUE (store_id, email)`, email lower-case (DB). Subscribe upserts (clears `unsubscribed_at`);
 unsubscribe sets `unsubscribed_at`. Active = `unsubscribed_at IS NULL`. `user_id` set when the
-subscriber was logged in.
+subscriber was logged in. The signed link keeps working when the store is suspended or deleted: the
+signature covers the store id and email, so no row is needed to answer success.
 
 ### UserAddress, SandboxSession (P2)
 
@@ -296,6 +341,8 @@ Models and factories only; no endpoints in this plan's P0/P1 scope.
 | `checkout_reuse_min_minutes_left` | 5 | spec §10.3 |
 | `store_resubmit_limit` | 3 per 24 h | OQ-9 default |
 | `vendor_funds_hold_days` | 7 | owner decision 2026-12-09 |
+| `password_reset_minutes` | 30 (`config/auth.php` `expire`) | PRD OQ-26 |
+| `email_code_minutes` | 15, 5 tries | PRD OQ-26 |
 | `fonts` | font keys from the frontend's font registry, read from `COMMERCE_FONTS` (comma-separated); the frontend owns the list (owner decision 2026-12-09) | spec §5.2 |
 | `image.product_sizes` | 400, 800, 1600 | spec §6.1 |
 | `image.logo_sizes` | 128, 512 | OQ-6 default |

@@ -43,12 +43,76 @@ describe('US-STORE-03 FR-006 vendor store', function () {
         Queue::assertNothingPushed();
     });
 
+    it('updates a store that is pending and one that is rejected', function (string $state) {
+        $store = Store::factory()->{$state}()->create();
+
+        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', ['name' => 'Changed'])->assertOk()
+            ->assertJsonPath('data.name', 'Changed');
+
+        expect($store->fresh()->name)->toBe('Changed');
+    })->with(['pending', 'rejected']);
+
+    it('leaves the description alone when only the name is sent', function () {
+        $store = Store::factory()->pending()->create(['description' => 'Original description']);
+
+        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', ['name' => 'Changed'])->assertOk()
+            ->assertJsonPath('data.name', 'Changed')
+            ->assertJsonPath('data.description', 'Original description');
+
+        expect($store->fresh()->description)->toBe('Original description');
+    });
+
+    it('ignores a slug sent with the update', function () {
+        $store = Store::factory()->pending()->create();
+        $originalSlug = $store->slug;
+
+        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', [
+            'name' => 'Changed',
+            'slug' => 'another-slug',
+        ])->assertOk();
+
+        expect($store->fresh()->slug)->toBe($originalSlug);
+    });
+
     it('validates update fields', function () {
         $store = Store::factory()->pending()->create();
 
-        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', ['name' => str_repeat('x', 121)])->assertStatus(422)
+        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', ['name' => str_repeat('x', 21)])->assertStatus(422)
             ->assertJsonPath('code', 'VALIDATION_FAILED')
             ->assertJsonValidationErrors('name');
+    });
+
+    it('rejects a description that is empty or null', function (mixed $description) {
+        $store = Store::factory()->pending()->create();
+
+        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', ['description' => $description])->assertStatus(422)
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('description');
+    })->with([
+        'null' => [null],
+        'blank' => ['   '],
+    ]);
+
+    it('rejects a name that is empty or null', function (mixed $name) {
+        $store = Store::factory()->pending()->create();
+
+        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', ['name' => $name])->assertStatus(422)
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('name');
+    })->with([
+        'null' => [null],
+        'blank' => ['   '],
+    ]);
+
+    it('rejects a description longer than the store limit', function () {
+        $store = Store::factory()->pending()->create();
+        $description = str_repeat('متجِر', 400).'أ';
+
+        expect(mb_strlen($description))->toBe(2001);
+
+        $this->actingAs(User::findOrFail($store->owner_id))->patchJson('/api/vendor/store', ['description' => $description])->assertStatus(422)
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('description');
     });
 
     it('returns status history newest first', function () {
