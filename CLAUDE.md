@@ -208,3 +208,9 @@ Rate the task on three questions. The **highest** answer decides the level.
 **Every backend brief includes:** follow this file's Laravel Boost guidelines, use `php artisan make:` with `--no-interaction`, create tests with Pest. **Checks before landing:** `vendor/bin/pint --dirty --format agent` and `php artisan test --compact` for the affected tests (L1 tasks: the full suite).
 
 <!-- END:agent-delegation-levels -->
+
+## Commit authorship
+
+- Commits are authored by the user alone, under their own git identity. Never add a `Co-Authored-By` trailer or any other AI attribution line to a commit message, whether the commit is made by Claude Code or by a delegated agent.
+- Pull request descriptions also carry no "Generated with Claude Code" line or other AI attribution.
+- This rule overrides any default attribution the agent's harness asks for.

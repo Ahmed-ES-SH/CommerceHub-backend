@@ -9,8 +9,9 @@
 **Input**: User description: "CommerceHub as described in docs/CommerceHub-PRD.md, suited to the app vision in the PRD"
 
 **Source documents**: `docs/CommerceHub-PRD.md` (what and why), `docs/CommerceHub-Project-Spec-v3.md`
-(detailed rules), `docs/CommerceHub-schema-v5.sql` (data model). Story and requirement IDs from the
-PRD (`US-*`, `FR-*`, `NFR-*`) are kept in brackets so tests and tasks can trace back to them.
+(detailed rules; its §12 Connect parts are superseded by FR-010), `docs/CommerceHub-schema-v6.sql`
+(data model). Story and requirement IDs from the PRD (`US-*`, `FR-*`, `NFR-*`) are kept in brackets
+so tests and tasks can trace back to them.
 
 **Priority mapping**: spec P1 = PRD P0 (MVP), spec P2 = PRD P1, spec P3 = PRD P2.
 
@@ -19,8 +20,9 @@ PRD (`US-*`, `FR-*`, `NFR-*`) are kept in brackets so tests and tasks can trace 
 CommerceHub is a multi-store marketplace in the style of a hosted shop platform. Any registered user
 can open one store with its own branded storefront and seller dashboard. Shoppers use one account to
 buy from any store, but every cart and every order belongs to exactly one store. A platform operator
-approves stores, curates the home page and watches payment problems. Payments are split: the shopper
-pays the platform, the seller receives the money, and the platform keeps a 5% commission.
+approves stores, curates the home page and watches payment problems. Every payment goes to the
+platform's single account: the platform keeps a 5% commission, and the seller's share is credited to
+the store's balance, which an admin pays out and records.
 
 The product is also a portfolio piece. A reviewer must be able to try every role in minutes and see
 that the hard parts hold: no overselling, no duplicate charges, no cross-store data leaks, and paid
@@ -99,7 +101,8 @@ appears in the directory only after approval; its balance panel shows zero pendi
 5. **Given** an approved store, **When** a shopper's payment confirms an order, **Then** the vendor's
    pending balance grows by the order total minus the platform fee, that amount becomes available
    after the hold period, a refund takes it back, and an admin payout can never exceed the available
-   balance.
+   balance. A refund after that share was paid out takes the available balance below zero; later
+   sales net it off, and no payout is possible until it is positive again.
 6. **Given** a vendor uploads a logo that is the wrong type, over 2 MB or a disguised file, **When** he
    submits, **Then** it is rejected; a valid logo is shown in two sizes, and a store with no logo shows
    its initials.
@@ -415,6 +418,8 @@ export the list as the vendor; another vendor cannot see the list.
 - A coupon pushes the order below the free-shipping threshold: shipping is added and the checkout says
   why.
 - A refund fails at the provider: the order shows refund failed and one admin alert is raised.
+- An order is refunded after its seller share was paid out: the store's available balance goes
+  negative, the vendor sees an amount owed, and payouts are refused until later sales cover it.
 - A vendor replaces a logo or image: old files are removed only after the change is saved.
 - A shopper or vendor tries to use another store's IDs in any request: "not found".
 
@@ -448,8 +453,12 @@ export the list as the vendor; another vendor cannot see the list.
   balance kept as an append-only ledger: a sale credit (order total minus platform fee) when payment
   confirms an order, available after a configurable hold period; a refund debit that reverses it; a
   payout debit when an admin records a payout, which MUST NOT exceed the available balance. No order
-  is credited or debited twice. Vendors see pending and available balance and their ledger; admins
-  record and list payouts. [FR-ST-6, owner decision 2026-12-09]
+  is credited or debited twice. A refund debit MUST become available at the later of the refund time
+  and its credit's available time. The available balance MAY go negative when a refund reverses a
+  credit that was already paid out; later credits net it off, and no payout is possible while it is
+  zero or negative. Vendors see pending and available balance (a negative one as an amount owed) and
+  their ledger; admins record and list payouts. [FR-ST-6, owner decisions 2026-12-09 and 2026-12-10
+  (PRD OQ-15)]
 - **FR-011**: Resubmission of a rejected store MUST be limited to 3 per 24 hours.
 
 **Catalog and discovery**
@@ -506,8 +515,10 @@ export the list as the vendor; another vendor cannot see the list.
   platform commission. [FR-OR-5, FR-PA-2]
 - **FR-033**: Paid, unfulfilled orders MUST be cancellable by shopper, vendor or admin with a full
   refund and exactly-once restock; the coupon is not restored. [FR-OR-4] (P2)
-- **FR-034**: Each payment MUST send the seller's share to the seller and keep a 5% platform commission;
-  refunds MUST reverse both. [E3]
+- **FR-034**: Each payment MUST go to the platform's single account, which keeps a 5% platform
+  commission; the seller's share (order total minus the commission) MUST be credited to the store's
+  ledger (FR-010). A full refund MUST return the whole amount to the shopper, commission included, and
+  debit the seller's share from the ledger. [E3]
 
 **Coupons, featured, newsletter, alerts, reporting, email**
 

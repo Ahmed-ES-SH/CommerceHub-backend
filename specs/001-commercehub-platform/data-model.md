@@ -255,7 +255,9 @@ of an order is `grand_total_cents − platform_fee_cents`.
   (`vendor_ledger_entries_payout_once`), so a replayed webhook cannot credit or debit twice; order
   and payout FKs are composite with `store_id` (tenant isolation).
 - **Balance** (`Ledger\Queries\StoreBalance`): `available` = sum of entries with
-  `available_at ≤ now`; `pending` = sum of the rest. Both are computed, never stored.
+  `available_at ≤ now`; `pending` = sum of the rest. Both are computed, never stored. `available`
+  may be negative: a `refund_debit` on a credit that was already paid out is not blocked, later
+  credits net it off, and no payout passes while `available ≤ 0` (PRD OQ-15, 2026-12-10).
 - **Payout** (App): `RecordVendorPayout` locks the store row, recomputes `available`, refuses
   `amount_cents > available` with `422 INSUFFICIENT_BALANCE`, then writes the `vendor_payouts` row
   (`amount_cents > 0`, optional `reference` and `note`, `paid_by`, `paid_at`) and its
