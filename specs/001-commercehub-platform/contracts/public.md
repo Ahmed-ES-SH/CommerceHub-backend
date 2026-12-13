@@ -54,5 +54,5 @@ stores that cannot sell are returned with `can_sell: false` so the cart page can
 | Method & path | Purpose | Request | Response | Errors | IDs |
 |---|---|---|---|---|---|
 | `POST /api/stores/{slug}/newsletter` | Subscribe; throttle `newsletter`; optional auth sets `user_id` | `{ email, consent: true, website: "" }` (`website` = honeypot) | Always `202 { "data": { "status": "accepted" } }` (also for duplicates and honeypot hits) | `404 STORE_UNAVAILABLE`, `422` (consent/email) | US-NEWS-01 |
-| `GET /api/newsletter/unsubscribe?store=&email=&signature=` | Validate signed link for the confirmation page | — | `200 { data: { store: { name }, email } }` | `403 FORBIDDEN` invalid signature | US-NEWS-02 |
-| `POST /api/newsletter/unsubscribe?store=&email=&signature=` | Unsubscribe | — | `200 { data: { status: "unsubscribed" } }` (also for unknown/already unsubscribed) | `403` invalid signature | US-NEWS-02 |
+| `GET /api/newsletter/unsubscribe?store=&email=&signature=` | Validate signed link for the confirmation page | — | `200 { data: { store: { name } \| null, email } }`; also for a suspended store, and `store: null` for a deleted one. Throttle `unsubscribe` | `403 FORBIDDEN` invalid signature | US-NEWS-02 |
+| `POST /api/newsletter/unsubscribe?store=&email=&signature=` | Unsubscribe | — | `200 { data: { status: "unsubscribed" } }` (also for unknown/already unsubscribed, and for a suspended or deleted store) | `403` invalid signature | US-NEWS-02 |

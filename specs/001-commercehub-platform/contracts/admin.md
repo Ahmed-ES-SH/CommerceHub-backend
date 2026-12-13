@@ -1,7 +1,8 @@
 # Admin API (`/api/admin/...`)
 
 Requires `is_platform_admin`. `BlockDemoMutations` returns `403 DEMO_READ_ONLY` for any non-safe
-method by a demo user (FR-ID-3). Reads cover all stores.
+method by a demo user (FR-ID-3). Reads cover all stores. For the demo admin, details of real people are
+hidden, and `q` never matches them (data-model.md §Hidden personal data).
 
 ## Stores
 
@@ -9,15 +10,17 @@ method by a demo user (FR-ID-3). Reads cover all stores.
 |---|---|---|---|---|
 | `GET /api/admin/stores` | `?status=&q=&page=` (default `status=pending`, ordered by `submitted_at` asc) | `AdminStore[]` | — | US-STORE-02 AC1 |
 | `GET /api/admin/stores/{id}` | — | `AdminStore` + owner, history[], counts (products, orders, subscribers) | `404` | §4.4, OQ-8 |
-| `POST /api/admin/stores/{id}/approve` | — | `AdminStore` (`active`) | `409 ILLEGAL_TRANSITION` | US-STORE-02 |
-| `POST /api/admin/stores/{id}/reject` | `{ reason }` (required, ≤ 1000) | `AdminStore` (`rejected`) | `422`, `409` | US-STORE-02 |
-| `POST /api/admin/stores/{id}/suspend` | `{ reason }` | `AdminStore` (`suspended`); queues expiry of pending orders | `409` | US-STORE-04 |
+| `POST /api/admin/stores/{id}/approve` | `{ updated_at }` (as read) | `AdminStore` (`active`) | `409 ILLEGAL_TRANSITION`, `409 STORE_CHANGED` | US-STORE-02 |
+| `POST /api/admin/stores/{id}/reject` | `{ reason (required, ≤ 1000), updated_at }` | `AdminStore` (`rejected`) | `422`, `409` (also `STORE_CHANGED`) | US-STORE-02 |
+| `POST /api/admin/stores/{id}/suspend` | `{ reason }` (required, ≤ 1000) | `AdminStore` (`suspended`); queues expiry of pending orders; no email | `422`, `409` | US-STORE-04 |
 | `POST /api/admin/stores/{id}/reactivate` | — | `AdminStore` (`active`) | `409` | US-STORE-04 |
+
+`AdminStore` includes `updated_at`; send it back unchanged with approve and reject.
 
 ## Vendor payouts
 
 Payouts are records of money paid to a vendor outside the platform; nothing is sent through Stripe
-(FR-010, research R21).
+(FR-010, research R21). A suspended store can be paid out. The vendor can read `reference` and `note`.
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
@@ -30,7 +33,7 @@ Payouts are records of money paid to a vendor outside the platform; nothing is s
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
 | `GET /api/admin/categories` | — | tree incl. inactive | — | US-CAT-04 |
-| `POST /api/admin/categories` | `{ name, slug, parent_id?, sort_order?, is_active? }` | `201 Category` | `422` (third level, duplicate) | US-CAT-04 |
+| `POST /api/admin/categories` | `{ name, slug, parent_id?, sort_order? (default: last), is_active? }` | `201 Category` | `422` (third level, duplicate) | US-CAT-04 |
 | `PATCH /api/admin/categories/{id}` | same | `Category` | `422`, `404` | US-CAT-04 |
 | `DELETE /api/admin/categories/{id}` | — | `204` if unused; else `409` (deactivate instead) | `409` | US-CAT-04 |
 
@@ -65,4 +68,4 @@ payment_event_id, context, created_at, resolved_at, resolved_by, resolution_note
 | Method & path | Response | IDs |
 |---|---|---|
 | `GET /api/admin/users?q=&page=` | `{ id, name, email, is_platform_admin, is_demo, store }[]` | §4.4 |
-| `GET /api/admin/stats?from=&to=` (P1) | `{ sales_volume_cents, orders_count, commission_gross_cents (net of refunded fees; label "gross"), top_stores[≤10] }` | US-STAT-02 |
+| `GET /api/admin/stats?from=&to=` (P1) | `{ sales_volume_cents (paid orders with shipping and tax), orders_count, commission_gross_cents (label "gross"), top_stores[≤10] }`; cancelled orders never count, whatever their refund status. Without `from` and `to`: all time | US-STAT-02 |

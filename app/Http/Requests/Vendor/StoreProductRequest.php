@@ -4,6 +4,7 @@ namespace App\Http\Requests\Vendor;
 
 use App\Domain\Catalog\Enums\ProductStatus;
 use App\Domain\Catalog\Support\CatalogLimits;
+use App\Domain\Catalog\Support\OptionNames;
 use App\Domain\Stores\Models\Store;
 use App\Http\Requests\Vendor\Concerns\ValidatesCatalogInput;
 use Closure;
@@ -33,7 +34,7 @@ class StoreProductRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:10000'],
             'category_id' => ['required', 'integer', Rule::exists('categories', 'id')->where('is_active', true)],
             'status' => ['required', Rule::enum(ProductStatus::class)->only([ProductStatus::Draft, ProductStatus::Active])],
-            'variants' => ['required', 'array', 'min:1'],
+            'variants' => ['required', 'array', 'min:1', 'max:'.CatalogLimits::MAX_VARIANTS],
             'variants.*.sku' => ['required', 'string', 'max:'.CatalogLimits::MAX_SKU_LENGTH, Rule::unique('product_variants', 'sku')->where('store_id', $store->id)],
             'variants.*.attributes' => ['present', 'array'],
             'variants.*.attributes.*' => ['required'],
@@ -64,6 +65,8 @@ class StoreProductRequest extends FormRequest
             return;
         }
 
+        $attributeSets = [];
+
         foreach ($variants as $index => $variant) {
             if (! is_array($variant)) {
                 continue;
@@ -77,12 +80,17 @@ class StoreProductRequest extends FormRequest
             if (! is_array($variant['attributes'] ?? null)) {
                 continue;
             }
+            $attributeSets[] = $variant['attributes'];
             $this->validateUniqueRequestSku($validator, $variant, "variants.{$index}.sku", $seenSkus);
             $errorKey = "variants.{$index}.attributes";
             if (! $this->validateAttributeKeysAndValues($validator, $variant['attributes'], $errorKey)) {
                 continue;
             }
             $this->validateUniqueRequestOptionSignature($validator, $variant['attributes'], $errorKey, $seenSignatures);
+        }
+
+        if (OptionNames::exceedLimit($attributeSets)) {
+            $validator->errors()->add('variants', 'A product may have at most '.CatalogLimits::MAX_OPTION_NAMES.' option names.');
         }
     }
 

@@ -3,8 +3,12 @@
 use App\Http\Controllers\Api\Admin\CategoryController;
 use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
+use App\Http\Controllers\Api\Customer\CartController;
+use App\Http\Controllers\Api\Customer\CheckoutController;
 use App\Http\Controllers\Api\Customer\MeController;
+use App\Http\Controllers\Api\Customer\OrderStatusController;
 use App\Http\Controllers\Api\Customer\StoreController as CustomerStoreController;
+use App\Http\Controllers\Api\Public\CartPreviewController;
 use App\Http\Controllers\Api\Public\CategoryTreeController;
 use App\Http\Controllers\Api\Public\HomeController;
 use App\Http\Controllers\Api\Public\ProductPageController;
@@ -51,6 +55,7 @@ Route::middleware('bff')->name('public.')->group(function () {
     Route::get('categories', CategoryTreeController::class)->name('categories.index');
     Route::get('search', SearchController::class)->middleware('throttle:search')->name('search');
     Route::get('variants/availability', VariantAvailabilityController::class)->middleware('throttle:availability')->name('variants.availability');
+    Route::post('cart/preview', CartPreviewController::class)->middleware('throttle:cart-preview')->name('cart.preview');
 });
 
 // Customer: any logged-in user
@@ -58,6 +63,18 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
     Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
     Route::get('me', MeController::class)->name('me');
     Route::post('stores', [CustomerStoreController::class, 'store'])->middleware('throttle:store-registration')->name('stores.store');
+
+    Route::get('cart', [CartController::class, 'show'])->name('cart.show');
+    Route::post('cart/merge', [CartController::class, 'merge'])->name('cart.merge');
+    Route::put('cart/items/{variantId}', [CartController::class, 'update'])->whereNumber('variantId')->name('cart.items.update');
+    Route::delete('cart/items/{variantId}', [CartController::class, 'destroy'])->whereNumber('variantId')->name('cart.items.destroy');
+
+    Route::middleware('throttle:checkout')->prefix('checkout/{storeSlug}')->name('checkout.')->group(function () {
+        Route::get('quote', [CheckoutController::class, 'quote'])->name('quote');
+        Route::post('/', [CheckoutController::class, 'store'])->name('store');
+    });
+
+    Route::get('orders/{number}/status', OrderStatusController::class)->name('orders.status');
 
     // Vendor: the user's own store; mutations blocked while suspended
     Route::middleware(['vendor', 'store.writable'])->prefix('vendor')->name('vendor.')->group(function () {

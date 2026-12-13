@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\Payments\Handlers\CheckoutSessionCompleted;
+
 return [
 
     /*
@@ -27,6 +29,7 @@ return [
     'cart_max_quantity' => 10,
     'checkout_session_minutes' => 30,
     'checkout_reuse_min_minutes_left' => 5,
+    'checkout_lock_wait_seconds' => 10, // How long a second tab waits for the first one's payment page.
 
     // Where Stripe sends the shopper after paying; {number} becomes the order number. The page
     // only polls the order status: the return is never proof of payment (spec §12).
@@ -108,7 +111,8 @@ return [
     */
 
     'webhook_handlers' => [
-        //
+        'checkout.session.completed' => CheckoutSessionCompleted::class,
+        'checkout.session.async_payment_succeeded' => CheckoutSessionCompleted::class,
     ],
 
 ];

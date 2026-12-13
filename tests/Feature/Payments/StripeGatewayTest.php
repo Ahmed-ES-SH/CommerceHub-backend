@@ -4,6 +4,7 @@ use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Data\CheckoutSessionRequest;
 use App\Domain\Payments\Data\ExpireSessionRequest;
 use App\Domain\Payments\Data\RefundRequest;
+use App\Domain\Payments\Exceptions\CheckoutSessionCompleted;
 use App\Domain\Payments\Exceptions\InvalidWebhookEvent;
 use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
 use App\Domain\Payments\StripeGateway;
@@ -30,6 +31,9 @@ function fakeStripeHttpClient(int $status = 200, array $body = ['id' => 'obj_tes
 
         public array $body = [];
 
+        /** @var list<array{int, array<string, mixed>}> answers to the first requests, before the canned one */
+        public array $responses = [];
+
         public function request($method, $absUrl, $headers, $params, $hasFile, $apiMode = 'v1', $maxNetworkRetries = null)
         {
             $headerMap = [];
@@ -40,7 +44,9 @@ function fakeStripeHttpClient(int $status = 200, array $body = ['id' => 'obj_tes
 
             $this->requests[] = ['method' => $method, 'url' => $absUrl, 'headers' => $headerMap, 'params' => $params];
 
-            return [json_encode($this->body), $this->status, []];
+            [$status, $body] = array_shift($this->responses) ?? [$this->status, $this->body];
+
+            return [json_encode($body), $status, []];
         }
     };
 
@@ -101,6 +107,29 @@ describe('FR-028 outbound Stripe writes', function () {
         expect($stripe->requests[0]['url'])->toEndWith('/v1/checkout/sessions/cs_test_9/expire')
             ->and($stripe->requests[0]['headers']['Idempotency-Key'])->toBe("expire-session-{$order->id}");
     });
+
+    it('accepts that a session is closed when Stripe refuses because it already expired', function () {
+        $order = Order::factory()->create(['stripe_checkout_session_id' => 'cs_test_9']);
+        $stripe = fakeStripeHttpClient();
+        $stripe->responses = [
+            [400, ['error' => ['type' => 'invalid_request_error', 'message' => 'This session is not open.']]],
+            [200, ['id' => 'cs_test_9', 'object' => 'checkout.session', 'status' => 'expired']],
+        ];
+
+        app(StripeGateway::class)->expireCheckoutSession(ExpireSessionRequest::forOrder($order));
+
+        expect($stripe->requests[1])->method->toBe('get')->url->toEndWith('/v1/checkout/sessions/cs_test_9');
+    });
+
+    it('reports ORDER_ALREADY_PAID when the session to expire is already complete', function () {
+        $order = Order::factory()->create(['stripe_checkout_session_id' => 'cs_test_9']);
+        fakeStripeHttpClient()->responses = [
+            [400, ['error' => ['type' => 'invalid_request_error', 'message' => 'This session is not open.']]],
+            [200, ['id' => 'cs_test_9', 'object' => 'checkout.session', 'status' => 'complete']],
+        ];
+
+        app(StripeGateway::class)->expireCheckoutSession(ExpireSessionRequest::forOrder($order));
+    })->throws(CheckoutSessionCompleted::class);
 
     it('refunds the full payment on the platform account', function () {
         $order = Order::factory()->paid()->create(['stripe_payment_intent_id' => 'pi_test_7']);

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Vendor;
 
+use App\Domain\Stores\Support\StoreLimits;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -11,8 +12,8 @@ class UpdateStoreRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['sometimes', 'required', 'string', 'max:120'],
-            'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'name' => ['sometimes', 'required', 'string', 'max:'.StoreLimits::MAX_NAME_LENGTH],
+            'description' => ['sometimes', 'required', 'string', 'max:'.StoreLimits::MAX_DESCRIPTION_LENGTH],
         ];
     }
 }

@@ -126,7 +126,7 @@ backend/
 │   ├── Domain/
 │   │   ├── Identity/      # User, demo flags, token issuing, DemoRestrictions
 │   │   ├── Stores/        # Store, StoreStatus, ChangeStoreStatus, canSell, logo
-│   │   ├── StorePages/    # StorePage, section schemas (7 types), publish
+│   │   ├── StorePages/    # StorePage, section schemas (8 types), publish
 │   │   ├── Catalog/       # Category, Product, ProductVariant, ProductImage, search, featured
 │   │   ├── Inventory/     # Reserve/Commit/Release/Restock/AdjustStock, InventoryMovement
 │   │   ├── Cart/          # CartItem, PreviewCart, MergeGuestCart, CartHash
@@ -208,13 +208,14 @@ the delegation level from `CLAUDE.md` (L0 reviews and lands everything).
 
 | Step | Module | Spec stories | PRD IDs | Level |
 |---|---|---|---|---|
-| 2.1 | Cancellation after payment (all three roles), reusing the Phase 1 refund job | US9 | FR-OR-4 | L1 |
+| 2.1 | Cancellation after payment (all three roles, not a suspended vendor), reusing the Phase 1 refund job; ledger refund debit in the same transaction | US9 | FR-OR-4 | L1 |
 | 2.2 | StorePages builder: draft CRUD, section schemas, publish, theme | US8 | FR-SP-2, FR-SP-3 | L2 |
 | 2.3 | Coupons: CRUD, eligibility, consume/release wired into checkout and expiry | US10 | FR-CP-1 | L1 (touches checkout) |
 | 2.4 | Featured: nominate, moderate, direct feature | US11 | FR-CA-5 | L2 |
-| 2.5 | Emails: order confirmation, cancellation/refund, store approval/rejection | US12 | FR-EM-1 | L3 |
+| 2.5 | Emails: order confirmation, refund completed or delayed, store approval/rejection | US12 | FR-EM-1 | L3 |
 | 2.6 | Reporting: customer order history, vendor stats, platform stats | US12 | FR-RE-1, US-ORD-04 | L3 |
 | 2.7 | Newsletter: subscribe, signed unsubscribe, vendor list and CSV | US13 | FR-NL-1 | L3 |
+| 2.8 | Account and store clean-up: password reset, email code, deleting an unused store | PRD OQ-24, OQ-26 | FR-ID-4, FR-ST-7 | L1 |
 
 Note: coupons are P2 in the spec. Schema v5 already has the coupon columns and indexes; they stay
 null until step 2.3. Phase 1 checkout takes no coupon input and `ExpireOrder` releases stock only.

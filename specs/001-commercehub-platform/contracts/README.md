@@ -56,12 +56,14 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 403 | `FORBIDDEN` | Role or policy denial (not cross-store) |
 | 403 | `DEMO_READ_ONLY` | Demo admin attempted a mutation |
 | 403 | `DEMO_RESTRICTED` | Demo vendor/customer attempted email/password change, store delete or Stripe change |
-| 403 | `STORE_NOT_WRITABLE` | Suspended store attempted a non-fulfillment mutation |
+| 403 | `STORE_NOT_WRITABLE` | Suspended store attempted a non-fulfillment mutation, cancelling an order included |
 | 404 | `NOT_FOUND` | Missing resource **or another store's resource** |
 | 404 | `STORE_UNAVAILABLE` | Store exists but cannot sell (newsletter, checkout entry) |
 | 409 | `ORDER_ALREADY_PAID` | Abandon raced with a completed payment |
 | 409 | `ORDER_NOT_CANCELLABLE` | Cancel not allowed for the order's state |
 | 409 | `ILLEGAL_TRANSITION` | Store/order/fulfillment transition not allowed |
+| 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject) |
+| 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |
 | 422 | `VALIDATION_FAILED` | Form Request failure |
 | 422 | `INSUFFICIENT_STOCK` | Reservation failed; nothing reserved |
 | 422 | `CART_EMPTY` | Checkout with no items for that store |
@@ -83,6 +85,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | `checkout` | user | 10/min |
 | `store-registration` | user | 5/h |
 | `newsletter` | client IP | 5/min and 20/h |
+| `unsubscribe` | client IP | 20/h |
 | default authenticated | user | 120/min |
 
 Store resubmission (3 per 24 h) is a domain rule, not a throttle.

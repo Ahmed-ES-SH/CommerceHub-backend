@@ -6,6 +6,7 @@ use App\Domain\Identity\Models\User;
 use App\Domain\StorePages\Models\StorePage;
 use App\Domain\Stores\Enums\StoreActorType;
 use App\Domain\Stores\Models\Store;
+use App\Domain\Stores\Support\StoreLimits;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -24,7 +25,7 @@ class CreateStore
     /**
      * @throws ApiException STORE_ALREADY_EXISTS, also when a concurrent request wins the owner_id unique
      */
-    public function handle(User $owner, string $name, string $slug, ?string $description): Store
+    public function handle(User $owner, string $name, string $slug, string $description): Store
     {
         try {
             $store = DB::transaction(function () use ($owner, $name, $slug, $description): Store {
@@ -46,12 +47,15 @@ class CreateStore
                     [
                         'id' => (string) Str::uuid(),
                         'type' => 'hero',
-                        'props' => ['heading' => $store->name],
+                        'props' => [
+                            'heading' => $store->name,
+                            'subheading' => $this->subheading($description),
+                        ],
                     ],
                     [
                         'id' => (string) Str::uuid(),
-                        'type' => 'featured_products',
-                        'props' => ['heading' => 'Featured products', 'product_ids' => []],
+                        'type' => 'product_grid',
+                        'props' => ['heading' => 'All products', 'show_filter' => true],
                     ],
                 ];
 
@@ -74,5 +78,21 @@ class CreateStore
         }
 
         return $store;
+    }
+
+    /**
+     * The hero subheading is the store description, cut to the section limit (data-model.md
+     * §StorePage). The cut counts characters, not display width: `Str::limit` would measure the
+     * width of Arabic text with diacritics and could leave more than the limit behind.
+     */
+    private function subheading(string $description): string
+    {
+        if (mb_strlen($description) <= StoreLimits::MAX_HERO_SUBHEADING_LENGTH) {
+            return $description;
+        }
+
+        $cut = rtrim(mb_substr($description, 0, StoreLimits::MAX_HERO_SUBHEADING_LENGTH - 1));
+
+        return $cut.'…';
     }
 }

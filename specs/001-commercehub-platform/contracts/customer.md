@@ -8,12 +8,16 @@
 | `POST /api/auth/login` | `{ email, password }` | `200` same shape | `422 VALIDATION_FAILED` (generic "credentials invalid") | US-AUTH-01 |
 | `POST /api/auth/logout` | — | `204`; current token deleted | `401` | US-AUTH-01 AC2 |
 | `GET /api/me` | — | `Me` | `401` | US-AUTH-02 |
-| `PATCH /api/me` | `{ name?, email?, password?, current_password? }` | `Me` | `403 DEMO_RESTRICTED` for email/password on demo users | US-DEMO-03 |
+| `PATCH /api/me` | `{ name?, email?, password?, password_confirmation?, current_password? }` (`current_password` required for email or password) | `Me`. A new email is unconfirmed and gets a code; a new password deletes the user's other tokens | `422`, `403 DEMO_RESTRICTED` for email/password on demo users | US-AUTH-05, US-DEMO-03 |
+| `POST /api/auth/forgot-password` (P1) | `{ email }` | always `202 { data: { status: "accepted" } }`; sends a link only when an account exists and is not a demo account | `422` invalid email | US-AUTH-04 |
+| `POST /api/auth/reset-password` (P1) | `{ email, token, password, password_confirmation }` | `204`; deletes all tokens of the user | `422` (also an expired or used token) | US-AUTH-04 |
+| `POST /api/auth/email/code` (P1) | — (logged in) | `202`; sends a new 6-digit code. Also sent after registration and an email change | `401` | US-AUTH-01 AC6 |
+| `POST /api/auth/email/confirm` (P1) | `{ code }` (logged in) | `Me` | `422` wrong or expired code | US-AUTH-01 AC6 |
 
-`Me` = `{ id, name, email, is_platform_admin, is_demo, demo_role, store: { id, slug, name,
+`Me` = `{ id, name, email, email_verified_at, is_platform_admin, is_demo, demo_role, store: { id, slug, name,
 status, can_sell, rejection_reason } | null }`.
 
-Tokens expire after 7 days. The redirect-target rule (US-AUTH-03) is enforced in the frontend;
+Tokens expire after 7 days. A confirmed email is never required to buy or sell (FR-004). The redirect-target rule (US-AUTH-03) is enforced in the frontend;
 the API has no redirect parameter.
 
 ## Cart (database cart)

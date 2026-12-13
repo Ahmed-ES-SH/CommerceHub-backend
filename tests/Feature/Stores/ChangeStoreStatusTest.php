@@ -110,6 +110,48 @@ describe('FR-006 ChangeStoreStatus', function () {
             ->reason->toBe('Incomplete details');
     });
 
+    it('refuses a store that changed after the admin read it', function (StoreStatus $to, ?string $reason) {
+        $store = Store::factory()->pending()->create();
+        $actor = User::factory()->create();
+        $originalAttributes = $store->fresh()->getAttributes();
+        $readAt = Carbon::parse($store->updated_at->toIso8601String())->subMinute();
+
+        expect(fn () => app(ChangeStoreStatus::class)->handle($store, $to, StoreActorType::Admin, $actor, $reason, $readAt))
+            ->toThrow(fn (ApiException $exception) => expect($exception->errorCode)->toBe(ErrorCode::StoreChanged));
+
+        expect($store->fresh()->getAttributes())->toBe($originalAttributes)
+            ->and(StoreStatusChange::query()->count())->toBe(0);
+    })->with([
+        'approval' => [StoreStatus::Active, null],
+        'rejection' => [StoreStatus::Rejected, 'Incomplete details'],
+    ]);
+
+    it('accepts the moment the admin read in another time zone', function () {
+        $store = Store::factory()->pending()->create();
+        $actor = User::factory()->create();
+        $readAt = Carbon::parse($store->updated_at->toIso8601String())->setTimezone('Asia/Baghdad');
+
+        app(ChangeStoreStatus::class)->handle($store, StoreStatus::Active, StoreActorType::Admin, $actor, expectedUpdatedAt: $readAt);
+
+        expect($store->fresh()->status)->toBe(StoreStatus::Active);
+    });
+
+    it('reports an illegal transition before a changed store', function () {
+        $store = Store::factory()->active()->create();
+        $readAt = Carbon::parse($store->updated_at->toIso8601String())->subMinute();
+
+        expect(fn () => app(ChangeStoreStatus::class)->handle($store, StoreStatus::Active, StoreActorType::Admin, expectedUpdatedAt: $readAt))
+            ->toThrow(fn (ApiException $exception) => expect($exception->errorCode)->toBe(ErrorCode::IllegalTransition));
+    });
+
+    it('reports a changed store before a missing rejection reason', function () {
+        $store = Store::factory()->pending()->create();
+        $readAt = Carbon::parse($store->updated_at->toIso8601String())->subMinute();
+
+        expect(fn () => app(ChangeStoreStatus::class)->handle($store, StoreStatus::Rejected, StoreActorType::Admin, expectedUpdatedAt: $readAt))
+            ->toThrow(fn (ApiException $exception) => expect($exception->errorCode)->toBe(ErrorCode::StoreChanged));
+    });
+
     it('refuses rejected -> active and same-status requests with ILLEGAL_TRANSITION (US6 AC3)', function (StoreStatus $from, StoreStatus $to) {
         $store = storeAtStatus($from);
         $originalAttributes = $store->fresh()->getAttributes();

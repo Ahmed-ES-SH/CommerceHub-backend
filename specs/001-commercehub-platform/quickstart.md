@@ -83,11 +83,11 @@ API alone. Endpoints are in [contracts/](contracts/README.md).
 | 5 | US4 discovery | Search `hoodie`; change a price; watch the revalidation call (log or Next.js) | Results show store names; one revalidation call with `store:{id}` within ~10 s |
 | 6 | US5 unpaid endings | Start checkout, then `stripe trigger checkout.session.expired` style expiry (or abandon) | Order `expired`, reservation released once, coupon usable again |
 | 7 | US5 late payment | Run `tests/Database/LatePaymentRefundTest` scenario via a feature test that replays `checkout.session.completed` for an expired order 3 times | Order stays `expired`, payment `refund_pending`, one refund job, one open alert |
-| 8 | US6 suspension | Admin suspends a store with a pending and a paid order | Storefront `404 STORE_UNAVAILABLE`; pending order `expired`/`STORE_SUSPENDED`; vendor product edit `403 STORE_NOT_WRITABLE`; fulfillment update still works |
+| 8 | US6 suspension | Admin suspends a store with a pending and a paid order | Storefront `404 STORE_UNAVAILABLE`; pending order `expired`/`STORE_SUSPENDED`; vendor product edit and order cancel `403 STORE_NOT_WRITABLE`; fulfillment update still works |
 | 9 | US6 alerts | Resolve the alert from scenario 7 with a note | Alert resolved, count drops |
-| 10 | US7 demo | Log in as demo admin and approve any store; as demo vendor change password; run `php artisan demo:reset` | `403 DEMO_READ_ONLY`; `403 DEMO_RESTRICTED`; demo data back to seed |
+| 10 | US7 demo | Log in as demo admin and approve any store; as demo vendor change password; register a normal user and open the users list as demo admin; run `php artisan demo:reset` | `403 DEMO_READ_ONLY`; `403 DEMO_RESTRICTED`; the new user's name and email are hidden; demo data back to seed |
 | 11 | IDOR | As vendor B request vendor A's product, order, coupon, subscriber export and page draft ids | Every request `404 NOT_FOUND` |
-| 12 | US9–13 (Phase 2) | Cancel a paid order as customer; create and race a coupon with limit 1; publish a draft page; nominate and approve a featured product; subscribe twice and unsubscribe | Refund flow `refund_pending → refunded`, restock once; exactly one coupon use; only that store revalidated; featured on home; both subscribes `202`; unsubscribe succeeds |
+| 12 | US9–13 (Phase 2) | Cancel a paid order as customer; create and race a coupon with limit 1; publish a draft page; nominate and approve a featured product; subscribe twice and unsubscribe | One `refund_debit` at once, refund flow `refund_pending → refunded`, restock once; exactly one coupon use; only that store revalidated; featured on home; both subscribes `202`; unsubscribe succeeds |
 
 ## Frontend hand-off check
 

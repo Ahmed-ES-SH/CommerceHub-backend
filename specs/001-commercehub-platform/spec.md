@@ -230,13 +230,15 @@ with a pending and a paid order, and resolves an alert; each outcome is visible 
 4. **Given** an active store with a pending order and a paid unfulfilled order, **When** the admin
    suspends it, **Then** the storefront shows "Store unavailable", its products leave search, featured
    and the directory, the pending order expires, carts are kept but checkout is blocked, and the paid
-   order can still be fulfilled or cancelled.
+   order can still be fulfilled by the vendor, or cancelled by the shopper or an admin.
 5. **Given** a suspended vendor, **When** he uses the dashboard, **Then** everything is read-only except
    fulfillment updates on existing orders.
 6. **Given** the same payment problem reported several times, **When** alerts are raised, **Then** only
    one open alert exists for that problem and order; alert text never contains secrets or card data.
 7. **Given** an open alert, **When** the admin resolves it with a note, **Then** it stays in the inbox
    history as resolved and the open count in the navigation drops.
+8. **Given** a store that its vendor changed after the admin opened it, **When** the admin approves or
+   rejects it, **Then** the action is refused and nothing changes until she reads the new version.
 
 ---
 
@@ -263,13 +265,16 @@ mutation as the demo admin, and confirm the next morning that data is back to se
    store, **Then** the action is refused; everything else works.
 4. **Given** the nightly reset, **When** it runs, **Then** background work is paused, stale jobs are
    dropped, data is restored in one step, work resumes and public pages refresh.
+5. **Given** the demo admin or demo vendor, **When** they open users, stores, orders, alerts or
+   subscribers, **Then** names, emails and addresses of real people are hidden, and people from the
+   seed data stay visible.
 
 ---
 
 ### User Story 8 - Build and publish a branded landing page (Priority: P2)
 
-Karim builds his landing page from ready-made sections (Hero, Featured Products, Categories Grid,
-Banner, Text + Image, FAQ, Newsletter CTA). He adds, removes, reorders and edits sections in a draft,
+Karim builds his landing page from ready-made sections (Hero, Featured Products, All Products,
+Categories Grid, Banner, Text + Image, FAQ, Newsletter CTA). He adds, removes, reorders and edits sections in a draft,
 previews it, and publishes. He sets a primary color and font. There is no way to enter custom HTML.
 [US-PAGE-01 builder, US-PAGE-02]
 
@@ -294,9 +299,10 @@ this store's pages update.
 
 ### User Story 9 - Cancel a paid order with a full refund (Priority: P2)
 
-A shopper, the vendor or an admin can cancel a paid order that has not started fulfillment. The order
-is cancelled, stock returns once, and a full refund (including the platform's commission) is issued.
-If the refund fails, an admin is alerted. The coupon used is not restored.
+A shopper, the vendor or an admin can cancel a paid order that has not started fulfillment; a
+suspended vendor cannot. The order is cancelled, stock returns once, the seller's share is taken back,
+and a full refund (including the platform's commission) is issued. If the refund fails, an admin is
+alerted. The coupon used is not restored.
 [US-ORD-03]
 
 **Why this priority**: Important for trust, but the MVP survives with the automatic-refund path alone.
@@ -307,10 +313,13 @@ history reason; confirm a shipped order cannot be cancelled.
 **Acceptance Scenarios**:
 
 1. **Given** a paid, unfulfilled order, **When** an allowed role cancels it, **Then** it is cancelled,
-   refund pending, stock restored exactly once, and the history records the role-specific reason.
+   refund pending, stock restored exactly once, the seller's share debited from the store's ledger
+   exactly once, and the history records the role-specific reason.
 2. **Given** an order already in processing, **When** anyone tries to cancel, **Then** it is refused.
 3. **Given** the refund succeeds or fails at the provider, **When** the result arrives, **Then** the
-   order shows refunded, or refund failed with an admin alert.
+   order shows refunded, or refund failed with an admin alert; the ledger does not change again.
+4. **Given** a suspended store, **When** its vendor tries to cancel, **Then** it is refused; the shopper
+   and an admin can still cancel.
 
 ---
 
@@ -361,7 +370,7 @@ minute; reject another and confirm it never appears.
 Shoppers see their orders across all stores, newest first, with store name, order number
 (`CH-000123`), totals and all three statuses. Vendors see revenue, orders by status, best sellers and
 low stock. Admins see sales volume, top stores and commission earned, labelled as gross. Emails go out
-for order confirmation, cancellation/refund and store approval/rejection.
+for order confirmation, a completed or delayed refund, and store approval/rejection.
 [US-ORD-04, US-STAT-01, US-STAT-02, US-STORE-02 AC4]
 
 **Why this priority**: Expected polish, not needed for the first sale.
@@ -373,8 +382,10 @@ and admin's stats reflect them; a confirmation email is received.
 
 1. **Given** orders in several stores, **When** the shopper opens history, **Then** all are listed
    newest first with store name, number, totals and the three statuses.
-2. **Given** refunded orders, **When** the admin views commission, **Then** it excludes refunded
-   commission and is labelled gross (before payment fees).
+2. **Given** cancelled orders, **When** the admin views sales volume and commission, **Then** both
+   leave them out whatever their refund status, and commission is labelled gross (before payment fees).
+3. **Given** a cancelled order, **When** its refund succeeds or fails, **Then** the shopper gets one
+   email: refunded, or delayed.
 
 ---
 
@@ -397,6 +408,8 @@ export the list as the vendor; another vendor cannot see the list.
 2. **Given** an unsubscribe link with a tampered signature, **When** opened, **Then** it is rejected.
 3. **Given** a vendor export, **When** downloaded, **Then** it contains only his active subscribers with
    an unsubscribe link per row.
+4. **Given** a suspended or deleted store, **When** a subscriber opens her unsubscribe link, **Then**
+   unsubscribing still succeeds.
 
 ---
 
@@ -418,7 +431,7 @@ export the list as the vendor; another vendor cannot see the list.
 - A coupon pushes the order below the free-shipping threshold: shipping is added and the checkout says
   why.
 - A refund fails at the provider: the order shows refund failed and one admin alert is raised.
-- An order is refunded after its seller share was paid out: the store's available balance goes
+- An order is cancelled after its seller share was paid out: the store's available balance goes
   negative, the vendor sees an amount owed, and payouts are refused until later sales cover it.
 - A vendor replaces a logo or image: old files are removed only after the change is saved.
 - A shopper or vendor tries to use another store's IDs in any request: "not found".
@@ -435,40 +448,57 @@ export the list as the vendor; another vendor cannot see the list.
 - **FR-002**: One account MUST act as shopper always, as vendor when it owns a store, and as admin when
   granted; a user without a role MUST be refused and redirected away. [FR-ID-2, US-AUTH-02]
 - **FR-003**: Post-login redirects MUST accept only relative platform paths. [US-AUTH-03, NFR-SEC-8]
-- **FR-004**: Email verification MUST NOT be required to purchase.
+- **FR-004**: Email verification MUST NOT be required to purchase or sell. The platform MUST email a
+  6-digit code (valid 15 minutes) after registration and after an email change, so that the address
+  can be confirmed. [US-AUTH-01, PRD OQ-26]
+- **FR-046**: Users MUST be able to reset a forgotten password through an emailed single-use link valid
+  for 30 minutes; the response MUST NOT reveal whether an account exists. Demo accounts get no link.
+  [US-AUTH-04, FR-ID-4] (P2)
+- **FR-047**: Changing the email or password MUST require the current password. A new email works at
+  once and counts as unconfirmed. A password change MUST end every other session, and a reset every
+  session. [US-AUTH-05, FR-ID-4] (P2; the endpoint ships with P1 for the demo restrictions)
 
 **Stores**
 
-- **FR-005**: A user MUST be able to own at most one store; new stores start pending. [FR-ST-1]
+- **FR-005**: A user MUST be able to own at most one store; new stores start pending. The name has at
+  most 20 characters, the description is required, and the slug MUST NOT change after creation.
+  [FR-ST-1, PRD OQ-25]
 - **FR-006**: Store status changes (pending, active, rejected, suspended) MUST follow only the allowed
-  transitions, each recorded with actor, time and reason in one step. Rejection requires a reason.
-  [FR-ST-2]
+  transitions, each recorded with actor, time and reason in one step. Rejection and suspension require
+  a reason. Approval and rejection MUST be refused when the store changed after the admin read it.
+  [FR-ST-2, PRD OQ-25]
 - **FR-007**: A store MUST be sellable only when it is active; this single rule MUST govern search,
   storefront, cart, checkout and newsletter. [FR-ST-3]
 - **FR-008**: Suspension MUST hide the store from discovery, show "Store unavailable", expire pending
-  orders, block checkout, keep carts, and keep paid orders fulfillable and cancellable. [FR-ST-4]
+  orders, block checkout, keep carts, and keep paid orders fulfillable by the vendor and cancellable by
+  the shopper or an admin, not by the vendor. The store can still be paid out. [FR-ST-4]
 - **FR-009**: Vendors MUST be able to upload a store logo (max 2 MB, content-verified, metadata
   stripped, two sizes); stores without a logo show initials. [FR-ST-5]
+- **FR-048**: Vendors MUST be able to delete their store only when it has no orders, payouts or ledger
+  entries. [US-STORE-08, FR-ST-7] (P2)
 - **FR-010**: Every payment MUST go to the platform's single payment account. Each store MUST have a
   balance kept as an append-only ledger: a sale credit (order total minus platform fee) when payment
-  confirms an order, available after a configurable hold period; a refund debit that reverses it; a
-  payout debit when an admin records a payout, which MUST NOT exceed the available balance. No order
-  is credited or debited twice. A refund debit MUST become available at the later of the refund time
-  and its credit's available time. The available balance MAY go negative when a refund reverses a
+  confirms an order, available after a configurable hold period; a refund debit that reverses it when
+  the paid order is cancelled, in the same step and whatever the refund's result; a payout debit when
+  an admin records a payout, which MUST NOT exceed the available balance. No order is credited or
+  debited twice. A refund debit MUST become available at the later of the cancellation time and its
+  credit's available time. The available balance MAY go negative when a refund debit reverses a
   credit that was already paid out; later credits net it off, and no payout is possible while it is
   zero or negative. Vendors see pending and available balance (a negative one as an amount owed) and
-  their ledger; admins record and list payouts. [FR-ST-6, owner decisions 2026-12-09 and 2026-12-10
-  (PRD OQ-15)]
+  their ledger, with each payout's reference and note; admins record and list payouts. [FR-ST-6, owner
+  decisions 2026-12-09, 2026-12-10 (PRD OQ-15) and 2026-12-12 (PRD OQ-21)]
 - **FR-011**: Resubmission of a rejected store MUST be limited to 3 per 24 hours.
 
 **Catalog and discovery**
 
 - **FR-012**: Vendors MUST be able to create, edit and archive products and variants; products with
-  order history MUST NOT be deletable. [FR-CA-1]
+  order history MUST NOT be deletable. A product has at most 3 kinds of options and 50 variants, and
+  can go on sale without an image. [FR-CA-1, PRD OQ-28]
 - **FR-013**: Product images MUST be content-verified, max 5 MB, metadata stripped, stored in three
-  sizes under random names. [FR-CA-2]
+  sizes under random names, at most 8 per product. [FR-CA-2, PRD OQ-28]
 - **FR-014**: Admins MUST manage platform-wide categories with at most two levels; every product MUST
-  belong to an active second-level category. [FR-CA-3]
+  belong to an active second-level category. Unused categories can be deleted, used ones only hidden.
+  [FR-CA-3]
 - **FR-015**: Global search MUST cover all sellable stores and show the store name per result; stock
   availability MUST be served live. [FR-CA-4]
 - **FR-016**: Public store and product pages MUST refresh within 60 seconds of a vendor change, and a
@@ -476,10 +506,11 @@ export the list as the vendor; another vendor cannot see the list.
 
 **Landing pages**
 
-- **FR-017**: Each store MUST have a published landing page rendered from sections. [FR-SP-1]
+- **FR-017**: Each store MUST have a published landing page rendered from sections. A new store starts
+  with a Hero and an All Products section. [FR-SP-1, PRD OQ-27]
 - **FR-018**: Vendors MUST be able to edit a draft, reorder sections, preview and publish; section
-  content MUST be validated per section type by the platform; custom HTML/CSS MUST be impossible.
-  [FR-SP-2] (P2)
+  content MUST be validated per section type (eight types) by the platform; custom HTML/CSS MUST be
+  impossible. [FR-SP-2] (P2)
 - **FR-019**: Vendors MUST be able to set a primary color and a font from an allowed list. [FR-SP-3] (P2)
 
 **Cart and checkout**
@@ -513,28 +544,35 @@ export the list as the vendor; another vendor cannot see the list.
 - **FR-031**: Vendors MUST be able to move fulfillment forward on confirmed orders only. [FR-OR-3]
 - **FR-032**: Late payments and amount mismatches MUST be refunded automatically in full, including the
   platform commission. [FR-OR-5, FR-PA-2]
-- **FR-033**: Paid, unfulfilled orders MUST be cancellable by shopper, vendor or admin with a full
-  refund and exactly-once restock; the coupon is not restored. [FR-OR-4] (P2)
+- **FR-033**: Paid, unfulfilled orders MUST be cancellable by shopper, vendor (unless the store is
+  suspended) or admin with a full refund, exactly-once restock and exactly one refund debit; the
+  coupon is not restored. A failed refund stays failed: the admin repays the shopper outside the
+  platform and resolves the alert. [FR-OR-4, PRD OQ-21, OQ-22] (P2)
 - **FR-034**: Each payment MUST go to the platform's single account, which keeps a 5% platform
   commission; the seller's share (order total minus the commission) MUST be credited to the store's
-  ledger (FR-010). A full refund MUST return the whole amount to the shopper, commission included, and
-  debit the seller's share from the ledger. [E3]
+  ledger (FR-010). A full refund MUST return the whole amount to the shopper, commission included. The
+  seller's share is debited from the ledger when the order is cancelled. [E3]
 
 **Coupons, featured, newsletter, alerts, reporting, email**
 
 - **FR-035**: Vendors MUST be able to create per-store coupons usable once per shopper, released only
-  when an order expires. [FR-CP-1] (P2)
+  when an order expires. Validity times are stored in UTC; the vendor's browser sends the end of the
+  chosen last day. [FR-CP-1, PRD OQ-30] (P2)
 - **FR-036**: Vendors MUST be able to nominate products for home featured; admins approve, reject or
   feature directly. [FR-CA-5] (P2)
 - **FR-037**: Shoppers MUST be able to subscribe and unsubscribe from a store newsletter; vendors list
-  and export only their own subscribers; the platform never sends newsletters. [FR-NL-1] (P2)
+  and export only their own subscribers; the platform never sends newsletters. Unsubscribing MUST also
+  work for suspended and deleted stores. [FR-NL-1, PRD OQ-31] (P2)
 - **FR-038**: The platform MUST keep a deduplicated admin alert inbox for refund failures, automatic
   refunds and failed payment notifications, raised only after the triggering change is saved, and
   resolvable with a note. [FR-AL-1]
-- **FR-039**: The platform MUST provide vendor stats and platform stats with gross commission.
-  [FR-RE-1] (P2)
-- **FR-040**: The platform MUST email order confirmation, cancellation/refund and store
-  approval/rejection. [FR-EM-1] (P2)
+- **FR-039**: The platform MUST provide vendor stats and platform stats with gross commission. Sales
+  volume (with shipping and tax), revenue and commission MUST leave out cancelled orders, whatever
+  their refund status. [FR-RE-1, PRD OQ-32] (P2)
+- **FR-040**: The platform MUST email order confirmation, a completed refund, a failed (delayed) refund
+  and store approval/rejection. A cancelled order sends one refund email, not two. Suspension and
+  reactivation send none. In production nothing is sent to demo accounts or seeded people.
+  [FR-EM-1, PRD OQ-33] (P2)
 
 **Isolation, security and demo**
 
@@ -547,6 +585,9 @@ export the list as the vendor; another vendor cannot see the list.
   `DEMO_READ_ONLY`). [FR-API-1]
 - **FR-044**: The platform MUST provide one demo account per role, a read-only demo admin, restrictions
   for demo vendor and shopper, and a nightly reset. [FR-ID-3, FR-DM-1]
+- **FR-049**: Responses to the demo admin and the demo vendor MUST hide names, emails and addresses of
+  real people (search and the subscriber export included). Seeded people stay visible.
+  [US-DEMO-02 AC2, FR-DM-2, PRD OQ-23]
 - **FR-045**: Every blocked action MUST explain itself to the user (demo notice, suspended banner, merge
   adjustments, store unavailable, coupon below free shipping).
 
@@ -599,6 +640,7 @@ export the list as the vendor; another vendor cannot see the list.
 
 ## Assumptions
 
+- The screen decisions of 2026-12-12 (PRD OQ-21 to OQ-35) are applied in this spec.
 - Defaults from PRD §12 apply until confirmed: newsletter collects emails only with single opt-in and
   is P2 (OQ-1..3); store status history and the admin alert inbox are P1 (OQ-4, OQ-5); logo limits are
   2 MB and two sizes (OQ-6); admins see newsletter counts only (OQ-8); rate limits as in OQ-9.
