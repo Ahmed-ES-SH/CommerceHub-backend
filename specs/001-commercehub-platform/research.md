@@ -67,9 +67,10 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
 ## R5. Rate limiting and client IP
 
 - **Decision**: middleware `TrustBffClient` replaces the request IP with `X-Client-IP` only when
-  `X-BFF-Secret` matches `BFF_SHARED_SECRET` (constant-time compare); otherwise the header is
-  ignored. Named limiters in `AppServiceProvider`: `auth` (per IP), `cart-preview`, `availability`,
-  `search` (per IP), `checkout` (per user), `store-registration` (per user),
+  `X-BFF-Secret` matches `BFF_SHARED_SECRET` (constant-time compare); otherwise the request is
+  rejected with `403 BFF_REQUIRED` (contracts/README.md §Calling convention). Named
+  limiters in `AppServiceProvider`: `auth` (per IP), `cart-preview`, `availability`, `search`
+  (per IP), `checkout` (per user), `store-registration` (per user),
   `newsletter` (5/min and 20/h per IP). The store resubmission limit (3 per 24 h) is a domain rule
   counted from `store_status_history`, not a throttle, and returns `429 RESUBMIT_LIMIT_REACHED`.
 - **Rationale**: Laravel sees Vercel's IP; per-user limits for authenticated routes (spec §15.2).

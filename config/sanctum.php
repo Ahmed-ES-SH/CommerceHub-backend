@@ -9,6 +9,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Routes
+    |--------------------------------------------------------------------------
+    |
+    | Sanctum's only route, /sanctum/csrf-cookie, serves browsers that sign in with a session. Here
+    | the BFF sends bearer tokens, and each visit to that route would only create an unused session.
+    |
+    */
+
+    'routes' => false,
+
+    /*
+    |--------------------------------------------------------------------------
     | Stateful Domains
     |--------------------------------------------------------------------------
     |

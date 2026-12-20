@@ -46,6 +46,12 @@ describe('FR-043 unified error format', function () {
             ->assertExactJson(['code' => 'UNAUTHENTICATED', 'message' => 'Unauthenticated.', 'errors' => null]);
     });
 
+    it('renders a missing token as 401 UNAUTHENTICATED without an Accept: application/json header', function () {
+        $this->get('/api/_test/authenticated', ['Accept' => 'text/html'])
+            ->assertStatus(401)
+            ->assertExactJson(['code' => 'UNAUTHENTICATED', 'message' => 'Unauthenticated.', 'errors' => null]);
+    });
+
     it('renders a policy denial as 403 FORBIDDEN', function () {
         $this->getJson('/api/_test/denied')
             ->assertStatus(403)

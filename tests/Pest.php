@@ -1,8 +1,11 @@
 <?php
 
+use App\Domain\Identity\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Tests\TestCase;
 
 /*
@@ -92,4 +95,37 @@ function stripeSignature(string $payload, string $secret, ?int $timestamp = null
     $timestamp ??= time();
 
     return "t={$timestamp},v1=".hash_hmac('sha256', "{$timestamp}.{$payload}", $secret);
+}
+
+/**
+ * Signs the user in with a new token, as one more device would. The guard is reset, so the next
+ * request loads the user from the database again.
+ */
+function onNewDevice(User $user): TestCase
+{
+    return withDeviceToken($user->createToken('bff')->plainTextToken);
+}
+
+function withDeviceToken(string $token): TestCase
+{
+    app('auth')->forgetGuards();
+
+    return test()->withToken($token);
+}
+
+/**
+ * Collects everything written to the log from now on, with the stack traces of logged exceptions.
+ *
+ * @return ArrayObject<int, string>
+ */
+function captureLogs(): ArrayObject
+{
+    $lines = new ArrayObject;
+
+    Event::listen(MessageLogged::class, function (MessageLogged $logged) use ($lines): void {
+        $context = array_map(fn (mixed $value) => $value instanceof Throwable ? (string) $value : json_encode($value), $logged->context);
+        $lines->append($logged->message.' '.implode(' ', $context));
+    });
+
+    return $lines;
 }

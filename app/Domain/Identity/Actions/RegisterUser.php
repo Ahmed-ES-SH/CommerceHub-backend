@@ -3,6 +3,8 @@
 namespace App\Domain\Identity\Actions;
 
 use App\Domain\Identity\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Creates a customer account (US-AUTH-01). Every account starts as a customer; it becomes a
@@ -10,12 +12,19 @@ use App\Domain\Identity\Models\User;
  */
 class RegisterUser
 {
-    public function handle(string $name, string $email, string $password): User
+    /**
+     * @throws ValidationException when another request registered the email first
+     */
+    public function handle(string $name, #[\SensitiveParameter] string $email, #[\SensitiveParameter] string $password): User
     {
-        return User::create([
-            'name' => $name,
-            'email' => $email,
-            'password' => $password,
-        ]);
+        try {
+            return User::create([
+                'name' => $name,
+                'email' => $email,
+                'password' => $password,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['email' => __('validation.unique', ['attribute' => 'email'])]);
+        }
     }
 }

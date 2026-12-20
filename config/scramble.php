@@ -60,7 +60,7 @@ return [
 CommerceHub REST API consumed by the Next.js BFF and Stripe webhooks.
 
 ### BFF calling convention
-- Non-webhook routes pass through `TrustBffClient` and require `X-BFF-Secret`.
+- Non-webhook routes pass through `TrustBffClient` and require `X-BFF-Secret`; without it they answer `403 BFF_REQUIRED`.
 - `X-Client-IP` is optional and trusted only when `X-BFF-Secret` is valid.
 - Authenticated routes (`Customer`, `Vendor`, `Admin`) also require `Authorization: Bearer <token>` (Sanctum).
 - Webhook routes (`/api/webhooks/*`) bypass BFF headers and verify `Stripe-Signature` instead.

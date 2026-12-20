@@ -48,7 +48,8 @@ tasks.md call the same items P1 and P2.
   means "not a real person"; `demo_role` names the three accounts anyone can sign in with.
 - **Email confirmation** (App): `email_verified_at` is null after registration and after an email
   change. The 6-digit code is stored hashed in the cache for 15 minutes, one per user; a new code
-  replaces the old one, and 5 wrong tries end it. No role or rule depends on `email_verified_at`.
+  replaces the old one, it confirms only the address it was sent to, and 5 wrong tries end it. No
+  role or rule depends on `email_verified_at`.
 - **Password reset** (App): Laravel's broker with `password_reset_tokens`, 30 minutes, single use.
 - **Sessions**: a password change deletes the user's other tokens; a reset deletes all of them.
 - **Relations**: `hasOne Store` (via `owner_id`), `hasMany CartItem`, `hasMany Order`,

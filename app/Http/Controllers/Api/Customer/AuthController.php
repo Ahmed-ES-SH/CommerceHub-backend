@@ -5,11 +5,13 @@ namespace App\Http\Controllers\Api\Customer;
 use App\Domain\Identity\Actions\IssueApiToken;
 use App\Domain\Identity\Actions\RegisterUser;
 use App\Domain\Identity\Actions\RevokeCurrentToken;
+use App\Domain\Identity\Actions\SendEmailCode;
 use App\Domain\Identity\Models\User;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\RegisterRequest;
 use App\Http\Resources\MeResource;
+use App\Support\EmailLocale;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,9 +24,16 @@ use Illuminate\Http\Response;
 #[Group('Customer', weight: 2)]
 class AuthController extends Controller
 {
-    public function register(RegisterRequest $request, RegisterUser $registerUser, IssueApiToken $issueApiToken): JsonResponse
-    {
+    public function register(
+        RegisterRequest $request,
+        RegisterUser $registerUser,
+        SendEmailCode $sendEmailCode,
+        IssueApiToken $issueApiToken,
+    ): JsonResponse {
         $user = $registerUser->handle($request->validated('name'), $request->validated('email'), $request->validated('password'));
+
+        // The account exists by now and confirming is optional, so a failure here is only logged.
+        rescue(fn () => $sendEmailCode->handle($user, EmailLocale::of($request)));
 
         return $this->tokenResponse($user, $issueApiToken, Response::HTTP_CREATED);
     }

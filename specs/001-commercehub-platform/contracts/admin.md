@@ -58,7 +58,7 @@ Payouts are records of money paid to a vendor outside the platform; nothing is s
 |---|---|---|---|---|
 | `GET /api/admin/alerts` | `?state=open\|resolved&type=&page=` (open newest first) | `Alert[]` | — | US-ALERT-01 |
 | `GET /api/admin/alerts/count` | — | `{ open: n }` (nav badge) | — | US-ALERT-01 AC4 |
-| `POST /api/admin/alerts/{id}/resolve` | `{ note? }` (≤ 2000) | `Alert` | `409` already resolved, `403 DEMO_READ_ONLY` | US-ALERT-01 AC4, AC5 |
+| `POST /api/admin/alerts/{id}/resolve` | `{ note? }` (≤ 1000) | `Alert` | `409` already resolved, `403 DEMO_READ_ONLY` | US-ALERT-01 AC4, AC5 |
 
 `Alert` = `{ id, type, message, order: { number } | null, store: { id, name } | null,
 payment_event_id, context, created_at, resolved_at, resolved_by, resolution_note }`.

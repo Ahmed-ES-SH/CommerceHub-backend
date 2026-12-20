@@ -13,7 +13,7 @@ run PHP commands inside the `api` container.
   Configuration with immediate methods only, and the Stripe CLI for local webhook forwarding.
 - `backend/.env` from `.env.example` with placeholders replaced locally (never committed):
   `DB_CONNECTION=pgsql`, `QUEUE_CONNECTION=redis`, `CACHE_STORE=redis`, `STRIPE_KEY`,
-  `STRIPE_WEBHOOK_SECRET`, `STRIPE_PMC_ID`, `BFF_SHARED_SECRET`,
+  `STRIPE_WEBHOOK_SECRET`, `STRIPE_PMC_ID`, `BFF_SHARED_SECRET`, `FRONTEND_URL`,
   `REVALIDATE_SECRET`, `NEXT_REVALIDATE_URL`, R2 credentials and `R2_PUBLIC_BASE_URL`.
 
 ## Setup
@@ -43,6 +43,14 @@ stripe listen --forward-to localhost:8000/api/webhooks/stripe
 
 Expected: migrations create all schema v6 objects; the seeder creates categories, the three demo
 accounts and the active demo store.
+
+Until that seeder is complete (T164), create the three login-page accounts and the vendor's active
+store with the command below. It refuses to run outside local and testing, because the passwords are
+public and the demo restrictions (T162) are not built:
+
+```powershell
+docker compose exec api php artisan db:seed --class=DemoAccountsSeeder
+```
 
 ## Automated checks (run before landing any change)
 
