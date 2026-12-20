@@ -96,10 +96,23 @@ return [
         'users' => [
             'provider' => 'users',
             'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
-            'expire' => 60,
+            'expire' => 30,
             'throttle' => 60,
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Timebox Duration
+    |--------------------------------------------------------------------------
+    |
+    | A refused password reset takes at least this many microseconds. It must be longer than one
+    | password hash check, which runs only when a link is open for the address: a shorter time would
+    | show which addresses have an account.
+    |
+    */
+
+    'timebox_duration' => 500_000,
 
     /*
     |--------------------------------------------------------------------------

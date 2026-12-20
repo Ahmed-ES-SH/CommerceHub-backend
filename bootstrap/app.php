@@ -10,7 +10,6 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Middleware\ThrottleRequests;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -27,9 +26,14 @@ return Application::configure(basePath: dirname(__DIR__))
             'store.writable' => EnsureStoreWritable::class,
         ]);
 
-        // The client IP must be known before throttling, and the store must be bound
-        // (EnsureVendor, after authentication) before EnsureStoreWritable reads it.
-        $middleware->prependToPriorityList(before: ThrottleRequests::class, prepend: TrustBffClient::class);
+        // The API has no login page to send guests to; without this, a request that does not ask for
+        // JSON fails on the missing `login` route instead of getting a 401.
+        $middleware->redirectGuestsTo(null);
+
+        // The BFF check comes before authentication and throttling (which needs the client IP), and
+        // the store must be bound (EnsureVendor, after authentication) before EnsureStoreWritable
+        // reads it.
+        $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: TrustBffClient::class);
         $middleware->appendToPriorityList(after: AuthenticatesRequests::class, append: EnsureVendor::class);
         $middleware->appendToPriorityList(after: EnsureVendor::class, append: EnsurePlatformAdmin::class);
         $middleware->appendToPriorityList(after: EnsurePlatformAdmin::class, append: EnsureStoreWritable::class);

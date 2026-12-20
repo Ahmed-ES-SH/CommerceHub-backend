@@ -23,7 +23,11 @@ All routes are under `/api`. Five groups, each with its own middleware stack:
 
 - The browser never calls the API directly. Next.js route handlers and Server Components call it
   with `Authorization: Bearer <token>` (when logged in), `X-BFF-Secret`, and `X-Client-IP`.
+- Every route except webhooks checks `X-BFF-Secret` first, before authentication and throttling. A
+  missing or wrong secret gets `403 BFF_REQUIRED`. Without a configured `BFF_SHARED_SECRET`, local
+  and testing let requests through; every other environment rejects them all.
 - `X-Client-IP` is trusted only when `X-BFF-Secret` is valid; otherwise ignored.
+- CORS allows no origin, because no browser calls the API (`config/cors.php`).
 - Requests and responses are JSON (`Accept: application/json`), except image uploads
   (`multipart/form-data`) and the subscriber CSV export (`text/csv`).
 - Vendor routes never accept a store id: the store is the authenticated user's store.
@@ -54,6 +58,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 |---|---|---|
 | 401 | `UNAUTHENTICATED` | Missing/expired token |
 | 403 | `FORBIDDEN` | Role or policy denial (not cross-store) |
+| 403 | `BFF_REQUIRED` | `X-BFF-Secret` missing or wrong, or not configured outside local and testing |
 | 403 | `DEMO_READ_ONLY` | Demo admin attempted a mutation |
 | 403 | `DEMO_RESTRICTED` | Demo vendor/customer attempted email/password change, store delete or Stripe change |
 | 403 | `STORE_NOT_WRITABLE` | Suspended store attempted a non-fulfillment mutation, cancelling an order included |
@@ -65,6 +70,8 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject) |
 | 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |
 | 422 | `VALIDATION_FAILED` | Form Request failure |
+| 422 | `CODE_INVALID` | Wrong email code, tries left |
+| 422 | `CODE_EXPIRED` | The email code can no longer be used; ask for a new one |
 | 422 | `INSUFFICIENT_STOCK` | Reservation failed; nothing reserved |
 | 422 | `CART_EMPTY` | Checkout with no items for that store |
 | 422 | `COUPON_INVALID` | Coupon unknown, inactive, outside window, below minimum, limit reached |
@@ -86,6 +93,8 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | `store-registration` | user | 5/h |
 | `newsletter` | client IP | 5/min and 20/h |
 | `unsubscribe` | client IP | 20/h |
+| `email-code` | user; hourly also per address | 1 per 30 s; every code email (resend, registration, email change) counts towards 5/h per user and 10/h per address |
+| `account-credentials` | user | 5/min and 20/h, only `PATCH /api/me` with `email` or `password` |
 | default authenticated | user | 120/min |
 
 Store resubmission (3 per 24 h) is a domain rule, not a throttle.

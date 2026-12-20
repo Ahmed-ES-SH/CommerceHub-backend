@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
 use Stripe\StripeClient;
 
 class AppServiceProvider extends ServiceProvider
@@ -30,6 +31,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Model::preventLazyLoading(! $this->app->isProduction());
+
+        // Bcrypt refuses to hash a NUL character.
+        Password::defaults(fn () => Password::min(8)->rules('not_regex:/\x00/'));
 
         $this->defineRateLimiters();
     }
@@ -67,6 +71,16 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute($limits['newsletter']['per_minute'])->by('minute:'.$request->ip()),
             Limit::perHour($limits['newsletter']['per_hour'])->by('hour:'.$request->ip()),
         ]);
+
+        // Only the wait between two resends: SendEmailCode counts the hourly limits, because
+        // registration and email changes send codes too.
+        RateLimiter::for('email-code', fn (Request $request) => Limit::perSecond(1, $limits['email-code']['cooldown_seconds'])->by($request->user()?->id));
+
+        // Stops someone with a stolen session from guessing the current password.
+        RateLimiter::for('account-credentials', fn (Request $request) => $request->hasAny(['email', 'password']) ? [
+            Limit::perMinute($limits['account-credentials']['per_minute'])->by('minute:'.$request->user()?->id),
+            Limit::perHour($limits['account-credentials']['per_hour'])->by('hour:'.$request->user()?->id),
+        ] : Limit::none());
 
         RateLimiter::for('authenticated', fn (Request $request) => Limit::perMinute($limits['authenticated']['per_minute'])->by($request->user()?->id ?: $request->ip()));
     }

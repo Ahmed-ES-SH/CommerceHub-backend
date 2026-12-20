@@ -10,3 +10,6 @@ Artisan::command('inspire', function () {
 
 // Tokens expire after 7 days (research R3); drop them a day after expiry.
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
+
+// Password reset links expire after 30 minutes (research R23).
+Schedule::command('auth:clear-resets')->daily();

@@ -5,8 +5,10 @@ use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
 use App\Http\Controllers\Api\Customer\CartController;
 use App\Http\Controllers\Api\Customer\CheckoutController;
+use App\Http\Controllers\Api\Customer\EmailCodeController;
 use App\Http\Controllers\Api\Customer\MeController;
 use App\Http\Controllers\Api\Customer\OrderStatusController;
+use App\Http\Controllers\Api\Customer\PasswordResetController;
 use App\Http\Controllers\Api\Customer\StoreController as CustomerStoreController;
 use App\Http\Controllers\Api\Public\CartPreviewController;
 use App\Http\Controllers\Api\Public\CategoryTreeController;
@@ -32,8 +34,9 @@ use Illuminate\Support\Facades\Route;
 | API routes (contracts/README.md §Base and groups)
 |--------------------------------------------------------------------------
 |
-| Public, customer, vendor and admin routes are called only by the Next.js BFF and pass through
-| TrustBffClient first. Vendor routes never take a store id: EnsureVendor binds the user's store.
+| Public, customer, vendor and admin routes are called only by the Next.js BFF: TrustBffClient
+| runs first and answers 403 BFF_REQUIRED without the shared secret. Vendor routes never take a
+| store id: EnsureVendor binds the user's store.
 | Stripe webhooks are verified by signature and never go through the BFF middleware.
 |
 */
@@ -43,6 +46,8 @@ Route::middleware('bff')->group(function () {
     Route::middleware('throttle:auth')->prefix('auth')->name('auth.')->group(function () {
         Route::post('register', [AuthController::class, 'register'])->name('register');
         Route::post('login', [AuthController::class, 'login'])->name('login');
+        Route::post('forgot-password', [PasswordResetController::class, 'forgot'])->name('forgot-password');
+        Route::post('reset-password', [PasswordResetController::class, 'reset'])->name('reset-password');
     });
 });
 
@@ -61,7 +66,10 @@ Route::middleware('bff')->name('public.')->group(function () {
 // Customer: any logged-in user
 Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(function () {
     Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
-    Route::get('me', MeController::class)->name('me');
+    Route::post('auth/email/code', [EmailCodeController::class, 'send'])->middleware('throttle:email-code')->name('auth.email.code');
+    Route::post('auth/email/confirm', [EmailCodeController::class, 'confirm'])->name('auth.email.confirm');
+    Route::get('me', [MeController::class, 'show'])->name('me');
+    Route::patch('me', [MeController::class, 'update'])->middleware('throttle:account-credentials')->name('me.update');
     Route::post('stores', [CustomerStoreController::class, 'store'])->middleware('throttle:store-registration')->name('stores.store');
 
     Route::get('cart', [CartController::class, 'show'])->name('cart.show');

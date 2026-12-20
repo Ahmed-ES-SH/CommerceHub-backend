@@ -3,6 +3,8 @@
 use App\Domain\Identity\Models\User;
 use App\Domain\Stores\Models\Store;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 /*
@@ -34,6 +36,7 @@ describe('US-AUTH-01 register', function () {
         $response->assertCreated()
             ->assertJsonPath('data.expires_at', '2026-12-16T12:00:00.000000Z')
             ->assertJsonPath('data.user.email', 'ada@example.com')
+            ->assertJsonPath('data.user.email_verified_at', null)
             ->assertJsonPath('data.user.store', null);
 
         withToken($response->json('data.token'))->getJson('/api/me')->assertOk();
@@ -48,6 +51,54 @@ describe('US-AUTH-01 register', function () {
             'password' => 'correct-horse-battery',
             'password_confirmation' => 'correct-horse-battery',
         ])->assertStatus(422)->assertJsonValidationErrors('email');
+    });
+});
+
+describe('US-AUTH-01 two requests at once', function () {
+    it('refuses a login whose password is replaced while it is being checked', function () {
+        $user = User::factory()->create();
+        User::retrieved(function (User $retrieved): void {
+            DB::table('users')->where('id', $retrieved->id)->update(['password' => Hash::make('set-by-a-reset')]);
+        });
+
+        $this->postJson('/api/auth/login', ['email' => $user->email, 'password' => 'password'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.email', [__('auth.failed')]);
+
+        expect($user->tokens()->count())->toBe(0);
+    });
+
+    it('answers 422 on email and logs nothing when another registration takes the address first', function () {
+        $logs = captureLogs();
+        User::creating(function (): void {
+            User::withoutEvents(fn () => User::factory()->create(['email' => 'ada@example.com']));
+        });
+
+        $this->postJson('/api/auth/register', [
+            'name' => 'Ada',
+            'email' => 'ada@example.com',
+            'password' => 'correct-horse-battery',
+            'password_confirmation' => 'correct-horse-battery',
+        ])->assertStatus(422)->assertJsonPath('errors.email', ['The email has already been taken.']);
+
+        expect($logs)->toBeEmpty();
+    });
+});
+
+describe('NUL characters, which bcrypt refuses or cuts the password at', function () {
+    it('rejects one in a new password with 422', function () {
+        $this->postJson('/api/auth/register', [
+            'name' => 'Ada',
+            'email' => 'ada@example.com',
+            'password' => "correct-horse\0battery",
+            'password_confirmation' => "correct-horse\0battery",
+        ])->assertStatus(422)->assertJsonValidationErrors('password');
+    });
+
+    it('does not log in with the right password followed by one', function () {
+        $user = User::factory()->create();
+
+        $this->postJson('/api/auth/login', ['email' => $user->email, 'password' => "password\0anything"])->assertStatus(422);
     });
 });
 
@@ -89,6 +140,7 @@ describe('US-AUTH-01 login and logout', function () {
 
 describe('US-AUTH-02 me', function () {
     it('returns the Me shape with the owned store summary', function () {
+        $this->travelTo('2026-12-09 12:00:00');
         $store = Store::factory()->sellable()->create();
 
         $this->actingAs($store->owner)
@@ -98,6 +150,7 @@ describe('US-AUTH-02 me', function () {
                 'id' => $store->owner->id,
                 'name' => $store->owner->name,
                 'email' => $store->owner->email,
+                'email_verified_at' => '2026-12-09T12:00:00+00:00',
                 'is_platform_admin' => false,
                 'is_demo' => false,
                 'demo_role' => null,

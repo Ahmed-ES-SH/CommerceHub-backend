@@ -97,7 +97,20 @@ return [
         'checkout' => ['per_minute' => 10],
         'store-registration' => ['per_hour' => 5],
         'newsletter' => ['per_minute' => 5, 'per_hour' => 20],
+        'email-code' => ['cooldown_seconds' => 30, 'per_hour' => 5, 'per_hour_per_address' => 10],
+        'account-credentials' => ['per_minute' => 5, 'per_hour' => 20],
         'authenticated' => ['per_minute' => 120],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Email confirmation code
+    |--------------------------------------------------------------------------
+    */
+
+    'email_code' => [
+        'minutes' => 15,
+        'max_tries' => 5,
     ],
 
     /*

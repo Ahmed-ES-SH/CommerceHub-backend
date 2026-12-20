@@ -17,7 +17,8 @@ class LoginRequest extends FormRequest
     {
         return [
             'email' => ['required', 'string', 'email'],
-            'password' => ['required', 'string'],
+            // Bcrypt stops reading at a NUL character, so anything after one would be accepted.
+            'password' => ['required', 'string', 'not_regex:/\x00/'],
         ];
     }
 

@@ -10,6 +10,7 @@ enum ErrorCode: string
 {
     case Unauthenticated = 'UNAUTHENTICATED';
     case Forbidden = 'FORBIDDEN';
+    case BffRequired = 'BFF_REQUIRED';
     case DemoReadOnly = 'DEMO_READ_ONLY';
     case DemoRestricted = 'DEMO_RESTRICTED';
     case StoreNotWritable = 'STORE_NOT_WRITABLE';
@@ -22,6 +23,8 @@ enum ErrorCode: string
     case CategoryInUse = 'CATEGORY_IN_USE';
     case InsufficientBalance = 'INSUFFICIENT_BALANCE';
     case ValidationFailed = 'VALIDATION_FAILED';
+    case CodeInvalid = 'CODE_INVALID';
+    case CodeExpired = 'CODE_EXPIRED';
     case InsufficientStock = 'INSUFFICIENT_STOCK';
     case CartEmpty = 'CART_EMPTY';
     case CouponInvalid = 'COUPON_INVALID';
@@ -35,11 +38,11 @@ enum ErrorCode: string
     {
         return match ($this) {
             self::Unauthenticated => 401,
-            self::Forbidden, self::DemoReadOnly, self::DemoRestricted, self::StoreNotWritable => 403,
+            self::Forbidden, self::BffRequired, self::DemoReadOnly, self::DemoRestricted, self::StoreNotWritable => 403,
             self::NotFound, self::StoreUnavailable => 404,
             self::OrderAlreadyPaid, self::OrderNotCancellable, self::IllegalTransition, self::StoreChanged,
             self::CategoryInUse => 409,
-            self::ValidationFailed, self::InsufficientStock, self::InsufficientBalance, self::CartEmpty, self::CouponInvalid,
+            self::ValidationFailed, self::CodeInvalid, self::CodeExpired, self::InsufficientStock, self::InsufficientBalance, self::CartEmpty, self::CouponInvalid,
             self::CouponAlreadyUsed, self::StoreAlreadyExists => 422,
             self::TooManyRequests, self::ResubmitLimitReached => 429,
             self::PaymentProviderUnavailable => 502,
