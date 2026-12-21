@@ -19,6 +19,7 @@ class UpdateCategoryRequest extends FormRequest
 
         return [
             'name' => ['sometimes', 'required', 'string', 'max:100', Rule::unique('categories', 'name')->where('parent_id', $parentId)->ignore($categoryId)],
+            'name_ar' => ['sometimes', 'required', 'string', 'max:100', 'regex:/\p{Arabic}/u', Rule::unique('categories', 'name_ar')->where('parent_id', $parentId)->ignore($categoryId)],
             'slug' => ['sometimes', 'required', 'string', 'max:120', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/', Rule::unique('categories', 'slug')->ignore($categoryId)],
             'parent_id' => ['sometimes', 'nullable', 'integer', Rule::exists('categories', 'id')->whereNull('parent_id'), Rule::notIn([$categoryId]), $this->keepsTwoLevels($categoryId)],
             'sort_order' => ['sometimes', 'integer', 'min:0'],

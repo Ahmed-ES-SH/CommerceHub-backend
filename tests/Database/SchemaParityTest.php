@@ -53,6 +53,7 @@ dataset('schema v6 check constraints', [
 dataset('schema v6 unique constraints', [
     ['categories', 'categories_id_level_unique'],
     ['categories', 'categories_parent_name_unique'],
+    ['categories', 'categories_parent_name_ar_unique'],
     ['products', 'products_store_id_id_unique'],
     ['products', 'products_store_id_slug_unique'],
     ['product_variants', 'product_variants_store_id_id_unique'],

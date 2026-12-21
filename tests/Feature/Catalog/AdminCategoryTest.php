@@ -9,7 +9,7 @@ describe('US3 AC7 FR-014 admin categories', function () {
     it('creates a root category', function () {
         $admin = User::factory()->platformAdmin()->create();
 
-        $this->actingAs($admin)->postJson('/api/admin/categories', ['name' => 'Apparel', 'slug' => 'apparel'])->assertCreated()
+        $this->actingAs($admin)->postJson('/api/admin/categories', ['name' => 'Apparel', 'name_ar' => 'ملابس', 'slug' => 'apparel'])->assertCreated()
             ->assertJsonPath('data.name', 'Apparel')
             ->assertJsonPath('data.slug', 'apparel')
             ->assertJsonPath('data.parent_id', null)
@@ -24,6 +24,7 @@ describe('US3 AC7 FR-014 admin categories', function () {
 
         $this->actingAs($admin)->postJson('/api/admin/categories', [
             'name' => 'Shirts',
+            'name_ar' => 'قمصان',
             'slug' => 'shirts',
             'parent_id' => $root->id,
         ])->assertCreated()
@@ -39,6 +40,7 @@ describe('US3 AC7 FR-014 admin categories', function () {
 
         $this->actingAs($admin)->postJson('/api/admin/categories', [
             'name' => 'T-shirts',
+            'name_ar' => 'تيشيرتات',
             'slug' => 't-shirts',
             'parent_id' => $child->id,
         ])->assertStatus(422)
@@ -64,7 +66,7 @@ describe('US3 AC7 FR-014 admin categories', function () {
         $admin = User::factory()->platformAdmin()->create();
         Category::factory()->create(['name' => 'Apparel', 'slug' => 'apparel']);
 
-        $this->actingAs($admin)->postJson('/api/admin/categories', ['name' => 'Footwear', 'slug' => 'apparel'])->assertStatus(422)
+        $this->actingAs($admin)->postJson('/api/admin/categories', ['name' => 'Footwear', 'name_ar' => 'أحذية', 'slug' => 'apparel'])->assertStatus(422)
             ->assertJsonPath('code', 'VALIDATION_FAILED')
             ->assertJsonValidationErrors('slug');
     });
@@ -76,6 +78,7 @@ describe('US3 AC7 FR-014 admin categories', function () {
 
         $this->actingAs($admin)->postJson('/api/admin/categories', [
             'name' => 'Shirts',
+            'name_ar' => 'قمصان',
             'slug' => 'shirts-second',
             'parent_id' => $root->id,
         ])->assertStatus(422)
@@ -87,7 +90,7 @@ describe('US3 AC7 FR-014 admin categories', function () {
         $admin = User::factory()->platformAdmin()->create();
         Category::factory()->create(['name' => 'Apparel', 'slug' => 'apparel']);
 
-        $this->actingAs($admin)->postJson('/api/admin/categories', ['name' => 'Apparel', 'slug' => 'apparel-second'])->assertStatus(422)
+        $this->actingAs($admin)->postJson('/api/admin/categories', ['name' => 'Apparel', 'name_ar' => 'ملابس', 'slug' => 'apparel-second'])->assertStatus(422)
             ->assertJsonPath('code', 'VALIDATION_FAILED')
             ->assertJsonValidationErrors('name');
     });
@@ -189,5 +192,99 @@ describe('US3 AC7 FR-014 admin categories', function () {
             ->assertJsonValidationErrors('parent_id');
 
         expect($subcategory->fresh()->parent_id)->not->toBeNull();
+    });
+
+    it('rejects a category without an Arabic name', function (array $payload) {
+        $admin = User::factory()->platformAdmin()->create();
+
+        $this->actingAs($admin)->postJson('/api/admin/categories', ['name' => 'Apparel', 'slug' => 'apparel', ...$payload])
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('name_ar');
+
+        $this->assertDatabaseMissing('categories', ['slug' => 'apparel']);
+    })->with([
+        'missing' => [[]],
+        'without Arabic letters' => [['name_ar' => 'Clothing']],
+    ]);
+
+    it('rejects a duplicate sibling Arabic name', function () {
+        $admin = User::factory()->platformAdmin()->create();
+        $root = Category::factory()->create(['name' => 'Apparel', 'name_ar' => 'ملابس', 'slug' => 'apparel']);
+        Category::factory()->create(['parent_id' => $root->id, 'name' => 'Shirts', 'name_ar' => 'قمصان', 'slug' => 'shirts']);
+
+        $this->actingAs($admin)->postJson('/api/admin/categories', [
+            'name' => 'Tops',
+            'name_ar' => 'قمصان',
+            'slug' => 'tops',
+            'parent_id' => $root->id,
+        ])->assertUnprocessable()
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('name_ar');
+
+        $this->assertDatabaseMissing('categories', ['slug' => 'tops']);
+    });
+
+    it('places a new category after its siblings', function () {
+        $admin = User::factory()->platformAdmin()->create();
+        $root = Category::factory()->create();
+        Category::factory()->create(['parent_id' => $root->id, 'sort_order' => 1]);
+        Category::factory()->create(['parent_id' => $root->id, 'sort_order' => 4]);
+
+        $this->actingAs($admin)->postJson('/api/admin/categories', [
+            'name' => 'Shirts',
+            'name_ar' => 'قمصان',
+            'slug' => 'shirts',
+            'parent_id' => $root->id,
+        ])->assertCreated()
+            ->assertJsonPath('data.sort_order', 5);
+
+        $this->assertDatabaseHas('categories', ['slug' => 'shirts', 'sort_order' => 5]);
+    });
+
+    it('places a moved category last in its new place', function () {
+        $admin = User::factory()->platformAdmin()->create();
+        $fromRoot = Category::factory()->create();
+        $toRoot = Category::factory()->create();
+        $category = Category::factory()->create(['parent_id' => $fromRoot->id, 'sort_order' => 2]);
+        Category::factory()->create(['parent_id' => $toRoot->id, 'sort_order' => 3]);
+
+        $this->actingAs($admin)->patchJson("/api/admin/categories/{$category->id}", ['parent_id' => $toRoot->id])
+            ->assertOk()
+            ->assertJsonPath('data.sort_order', 4);
+
+        $this->assertDatabaseHas('categories', ['id' => $category->id, 'parent_id' => $toRoot->id, 'sort_order' => 4]);
+    });
+
+    it('counts active products in the category tree and sums them on the main category', function () {
+        $admin = User::factory()->platformAdmin()->create();
+        $store = Store::factory()->sellable()->create();
+        $root = Category::factory()->create();
+        $first = Category::factory()->create(['parent_id' => $root->id]);
+        $second = Category::factory()->create(['parent_id' => $root->id]);
+        Product::factory()->for($store)->active()->create(['category_id' => $first->id]);
+        Product::factory()->for($store)->active()->create(['category_id' => $second->id]);
+
+        $response = $this->actingAs($admin)->getJson('/api/admin/categories')->assertOk();
+        $rootPayload = collect($response->json('data'))->firstWhere('id', $root->id);
+        $children = collect($rootPayload['children'])->keyBy('id');
+
+        expect($rootPayload['product_count'])->toBe(2)
+            ->and($children[$first->id]['product_count'])->toBe(1)
+            ->and($children[$second->id]['product_count'])->toBe(1);
+    });
+
+    it('reports no listed products but usage for a category with only a draft product', function () {
+        $admin = User::factory()->platformAdmin()->create();
+        $root = Category::factory()->create();
+        $child = Category::factory()->create(['parent_id' => $root->id]);
+        Product::factory()->create(['category_id' => $child->id]);
+
+        $response = $this->actingAs($admin)->getJson('/api/admin/categories')->assertOk();
+        $rootPayload = collect($response->json('data'))->firstWhere('id', $root->id);
+        $childPayload = collect($rootPayload['children'])->firstWhere('id', $child->id);
+
+        expect($childPayload['product_count'])->toBe(0)
+            ->and($childPayload['has_products'])->toBeTrue();
     });
 });

@@ -33,9 +33,12 @@ Payouts are records of money paid to a vendor outside the platform; nothing is s
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
 | `GET /api/admin/categories` | — | tree incl. inactive | — | US-CAT-04 |
-| `POST /api/admin/categories` | `{ name, slug, parent_id?, sort_order? (default: last), is_active? }` | `201 Category` | `422` (third level, duplicate) | US-CAT-04 |
+| `POST /api/admin/categories` | `{ name, name_ar, slug, parent_id?, sort_order? (default: last), is_active? }` | `201 Category` | `422` (third level, duplicate) | US-CAT-04 |
 | `PATCH /api/admin/categories/{id}` | same | `Category` | `422`, `404` | US-CAT-04 |
 | `DELETE /api/admin/categories/{id}` | — | `204` if unused; else `409` (deactivate instead) | `409` | US-CAT-04 |
+
+`Category` = `{ id, parent_id, name, name_ar, slug, sort_order, is_active }`. The `GET` tree also has
+`product_count`, `has_products` and, on main categories, `children`.
 
 ## Featured products (P1)
 

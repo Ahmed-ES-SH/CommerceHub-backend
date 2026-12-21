@@ -5,7 +5,9 @@ namespace App\Domain\Catalog\Models;
 use Database\Factories\CategoryFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Refreshes;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -17,7 +19,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 #[Refreshes(['level', 'parent_level'])]
 #[UseFactory(CategoryFactory::class)]
-#[Fillable(['parent_id', 'name', 'slug', 'sort_order', 'is_active'])]
+#[Fillable(['parent_id', 'name', 'name_ar', 'slug', 'sort_order', 'is_active'])]
 class Category extends Model
 {
     /** @use HasFactory<CategoryFactory> */
@@ -33,6 +35,14 @@ class Category extends Model
             'sort_order' => 'integer',
             'is_active' => 'boolean',
         ];
+    }
+
+    /** Products on sale, and whether any product uses the category, whatever its status. */
+    #[Scope]
+    protected function withUsage(Builder $query): void
+    {
+        $query->withCount(['products as product_count' => fn (Builder $products) => $products->publiclyListed()])
+            ->withExists('products');
     }
 
     /**

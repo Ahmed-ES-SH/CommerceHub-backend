@@ -122,7 +122,7 @@ any other pair.
 
 - Two levels via generated `level`/`parent_level` and composite FK (DB rejects a third level).
 - Products attach only to active level-2 categories (see Product).
-- `slug` unique; `(parent_id, name)` unique with `NULLS NOT DISTINCT`. Admin-only writes.
+- `slug` unique; `(parent_id, name)` and `(parent_id, name_ar)` unique with `NULLS NOT DISTINCT`. Admin-only writes.
 - Without a `sort_order`, a new category goes to the end of its level.
 
 ### Product (Catalog)

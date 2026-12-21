@@ -13,6 +13,7 @@ class StoreCategoryRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:100', Rule::unique('categories', 'name')->where('parent_id', $this->input('parent_id'))],
+            'name_ar' => ['required', 'string', 'max:100', 'regex:/\p{Arabic}/u', Rule::unique('categories', 'name_ar')->where('parent_id', $this->input('parent_id'))],
             'slug' => ['required', 'string', 'max:120', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/', Rule::unique('categories', 'slug')],
             'parent_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->whereNull('parent_id')],
             'sort_order' => ['sometimes', 'integer', 'min:0'],

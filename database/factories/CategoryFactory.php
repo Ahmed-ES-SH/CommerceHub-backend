@@ -25,6 +25,7 @@ class CategoryFactory extends Factory
         return [
             'parent_id' => null,
             'name' => $name,
+            'name_ar' => 'فئة '.fake()->unique()->numberBetween(1, 999999),
             'slug' => Str::slug($name).'-'.Str::lower(Str::random(5)),
             'sort_order' => 0,
             'is_active' => true,
