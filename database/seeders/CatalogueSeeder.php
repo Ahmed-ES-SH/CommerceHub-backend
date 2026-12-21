@@ -18,6 +18,7 @@ use App\Domain\Stores\Enums\StoreStatus;
 use App\Domain\Stores\Models\Store;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -104,12 +105,14 @@ class CatalogueSeeder extends Seeder
             return $store;
         }
 
-        $owner = $this->seedOwner($data['slug'], $data['name']);
-        $store = $this->createStore->handle($owner, $data['name'], $data['slug'], $data['description']);
-        $store->update(['theme' => $data['theme']]);
-        $this->setStatus($store, StoreStatus::from($data['status']), $data['rejection_reason'] ?? null);
+        return DB::transaction(function () use ($data): Store {
+            $owner = $this->seedOwner($data['slug'], $data['name']);
+            $store = $this->createStore->handle($owner, $data['name'], $data['slug'], $data['description']);
+            $store->update(['theme' => $data['theme']]);
+            $this->setStatus($store, StoreStatus::from($data['status']), $data['rejection_reason'] ?? null);
 
-        return $store->refresh();
+            return $store->refresh();
+        });
     }
 
     private function seedOwner(string $storeSlug, string $storeName): User

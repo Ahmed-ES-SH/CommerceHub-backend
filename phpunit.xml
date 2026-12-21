@@ -33,8 +33,10 @@
         <env name="DB_USERNAME" value="commercehub"/>
         <env name="DB_PASSWORD" value="commercehub"/>
         <env name="MAIL_MAILER" value="array"/>
+        <env name="NEXT_REVALIDATE_URL" value=""/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
+        <env name="STRIPE_KEY" value="sk_test_phpunit"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
