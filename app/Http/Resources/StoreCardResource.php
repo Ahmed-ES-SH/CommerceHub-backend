@@ -10,7 +10,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 class StoreCardResource extends JsonResource
 {
     /**
-     * @return array{id: int, slug: string, name: string, description: ?string, logo: array{urls: object}|null, initials: string}
+     * @return array{id: int, slug: string, name: string, description: ?string, logo: array{urls: object}|null, initials: string, theme: object, product_count?: int}
      */
     public function toArray(Request $request): array
     {
@@ -23,6 +23,8 @@ class StoreCardResource extends JsonResource
                 'urls' => (object) $this->logoUrls(),
             ],
             'initials' => $this->initials(),
+            'theme' => (object) $this->theme,
+            'product_count' => $this->whenCounted('products', fn (mixed $count): int => (int) $count),
         ];
     }
 }

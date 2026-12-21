@@ -8,17 +8,21 @@ Called by Next.js Server Components (ISR pages) and the BFF. Only sellable store
 
 | Method & path | Purpose | Response `data` | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/home` | Platform home payload | `{ featured: Product[] (≤12, by featured_at desc), stores: StoreCard[] (≤12) }` | — | US-DISC-02 |
-| `GET /api/stores` | Store directory, paginated | `StoreCard[]`: `id, slug, name, description, logo (urls or null), initials` | — | US-DISC-02 |
-| `GET /api/stores/{slug}` | Store landing page | `{ store: StoreCard + theme, page: { sections: published_sections, published_at } }` | `404 STORE_UNAVAILABLE` with `{ store: { slug, name } }` when suspended/unsellable (frontend shows "Store unavailable") | FR-SP-1, FR-ST-4 |
+| `GET /api/home` | Platform home payload | `{ featured: ProductCard[] (≤12, by featured_at desc), stores: StoreCard[] (≤12), windows: { [storeSlug]: ProductCard[] (≤3, featured first by newest featured_at, then newest) }, street_open: string|null (first store slug) }` (`windows` is `{}` when there are no stores; an empty store maps to `[]`) | — | US-DISC-02 |
+| `GET /api/stores` | Store directory, paginated | `StoreCard[]`: `id, slug, name, description, logo (urls or null), initials, theme (object, `{}` when empty), product_count (publicly listed products)` | — | US-DISC-02 |
+| `GET /api/stores/{slug}` | Store landing page | `{ store: StoreCard, page: { sections: published_sections, published_at } }` | `404 STORE_UNAVAILABLE` with `{ store: { slug, name } }` when suspended/unsellable (frontend shows "Store unavailable") | FR-SP-1, FR-ST-4 |
 | `GET /api/stores/{slug}/products` | Store product list, paginated, `?category=` | `ProductCard[]` | as above | US-DISC-03 |
-| `GET /api/stores/{slug}/products/{productSlug}` | Product page (no stock) | `{ id, slug, name, description, category, images[], variants: [{ id, sku, attributes, price_cents, compare_at_price_cents, position }], store: StoreCard }` | `404` | US-DISC-03 |
+| `GET /api/stores/{slug}/products/{productSlug}` | Product page (no stock) | `{ id, slug, name, description, category: { id, slug, name, name_ar } \| null, images: [{ id, urls, width, height, alt_text, sort_order }], variants: [{ id, sku, attributes (object), price_cents, compare_at_price_cents, position }], store: StoreCard }` | `404` | US-DISC-03 |
 | `GET /api/categories` | Category tree (2 levels, active) | `[{ id, slug, name, name_ar, children: [{ id, slug, name, name_ar }] }]` | — | FR-CA-3 |
-| `GET /api/search?q=&page=` | Global search, `q` ≥ 2 chars, throttle `search` | `ProductCard[]` each with `store: { slug, name }` | `422` short query | US-DISC-01 |
+| `GET /api/search?q=&page=` | Global search, `q` ≥ 2 chars, throttle `search` | `ProductCard[]` each with `store: { slug, name, theme }` | `422` short query | US-DISC-01 |
 | `GET /api/variants/availability?ids=1,2,3` | Live stock (≤ 50 ids), throttle `availability` | `[{ variant_id, available, purchasable }]` (`available = on_hand − reserved`; `purchasable` false if archived or store unsellable) | `422` | NFR-PERF-2 |
 
-`ProductCard` = `{ id, slug, name, price_from_cents, compare_at_from_cents, image (urls|null),
-store: { slug, name } }`. Prices exclude tax; the frontend shows "excl. tax".
+`ProductCard` = `{ id, slug, name, price_from_cents, compare_at_from_cents,
+image ({ urls, width, height, alt_text } | null), store: { slug, name, theme (object) },
+default_variant_id (int|null), has_options (bool) }`. `default_variant_id` is the first
+purchasable variant (active with stock available, lowest `position` then id), or `null` when there
+is none. `has_options` is true when the product has more than one non-archived variant. Prices
+exclude tax; the frontend shows "excl. tax".
 
 ## Cart preview (guest)
 

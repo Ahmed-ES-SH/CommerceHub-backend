@@ -2,6 +2,7 @@
 
 use App\Domain\Catalog\Models\Category;
 use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\StorePages\Models\StorePage;
 use App\Domain\Stores\Models\Store;
@@ -52,6 +53,43 @@ describe('US4 AC2 FR-016 US-DISC-02 public home', function () {
             ->and($stores[0]['logo'])->toBeNull()
             ->and($stores[0]['initials'])->toBe('AG');
     });
+
+    it('builds a window of up to three products per store, featured first, keyed by slug', function () {
+        $acme = Store::factory()->sellable()->create(['slug' => 'acme']);
+        $plainOld = Product::factory()->for($acme)->active()->create();
+        $plainNew = Product::factory()->for($acme)->active()->create();
+        $featuredOld = Product::factory()->for($acme)->active()->featured(now()->subDays(2))->create();
+        $featuredNew = Product::factory()->for($acme)->active()->featured(now()->subDays(1))->create();
+        Product::factory()->for($acme)->create();
+
+        $bolt = Store::factory()->sellable()->create(['slug' => 'bolt']);
+        $boltProduct = Product::factory()->for($bolt)->active()->create();
+        Store::factory()->sellable()->create(['slug' => 'empty']);
+
+        $response = $this->getJson('/api/home')->assertOk();
+        $windows = $response->json('data.windows');
+
+        expect(array_keys($windows))->toEqualCanonicalizing(['acme', 'bolt', 'empty'])
+            ->and(collect($windows['acme'])->pluck('id')->all())->toBe([$featuredNew->id, $featuredOld->id, $plainNew->id])
+            ->and(collect($windows['bolt'])->pluck('id')->all())->toBe([$boltProduct->id])
+            ->and($windows['empty'])->toBe([]);
+    });
+
+    it('sets street_open to the first store slug', function () {
+        Store::factory()->sellable()->create(['slug' => 'older-store']);
+        Store::factory()->sellable()->create(['slug' => 'newest-store']);
+
+        $this->getJson('/api/home')->assertOk()
+            ->assertJsonPath('data.stores.0.slug', 'newest-store')
+            ->assertJsonPath('data.street_open', 'newest-store');
+    });
+
+    it('returns an empty windows object and a null street_open when there are no stores', function () {
+        $response = $this->getJson('/api/home')->assertOk();
+
+        expect($response->json('data.street_open'))->toBeNull()
+            ->and($response->getContent())->toContain('"windows":{}');
+    });
 });
 
 describe('US4 FR-017 US-DISC-02 store directory and storefront', function () {
@@ -67,6 +105,35 @@ describe('US4 FR-017 US-DISC-02 store directory and storefront', function () {
 
         expect(collect($response->json('data'))->pluck('slug')->all())->toBe(['alpha-shop', 'beta-shop'])
             ->and($response->json('meta.total'))->toBe(2);
+    });
+
+    it('includes the store theme as an object on store cards, empty when unset', function () {
+        Store::factory()->sellable()->create(['name' => 'Acme', 'slug' => 'acme', 'theme' => ['primary_color' => '#112233']]);
+        Store::factory()->sellable()->create(['name' => 'Plain', 'slug' => 'plain']);
+
+        $response = $this->getJson('/api/stores')->assertOk()
+            ->assertJsonPath('data.0.theme.primary_color', '#112233');
+
+        expect($response->getContent())->toContain('"theme":{}');
+    });
+
+    it('counts only publicly listed products in the store card product_count', function () {
+        $store = Store::factory()->sellable()->create();
+        Product::factory()->for($store)->active()->count(2)->create();
+        Product::factory()->for($store)->create();
+        Product::factory()->for($store)->archived()->create();
+
+        $this->getJson('/api/stores')->assertOk()
+            ->assertJsonPath('data.0.product_count', 2);
+    });
+
+    it('loads the product count on the store page card', function () {
+        $store = Store::factory()->sellable()->create();
+        Product::factory()->for($store)->active()->create();
+        Product::factory()->for($store)->create();
+
+        $this->getJson("/api/stores/{$store->slug}")->assertOk()
+            ->assertJsonPath('data.store.product_count', 1);
     });
 
     it('returns the published store page sections and theme', function () {
@@ -192,6 +259,115 @@ describe('US4 US-DISC-03 store product list and product page', function () {
         $this->getJson('/api/stores/closed-store/products/hidden-product')->assertNotFound()
             ->assertJsonPath('code', 'STORE_UNAVAILABLE')
             ->assertJsonPath('details.store.slug', 'closed-store');
+    });
+
+    it('sets default_variant_id to the first in-stock active variant by position then id', function () {
+        $store = Store::factory()->sellable()->create();
+        $product = Product::factory()->for($store)->active()->create();
+        ProductVariant::factory()->for($product)->create([
+            'attributes' => ['Size' => 'S'], 'options_signature' => 'size:s', 'position' => 0,
+        ]);
+        ProductVariant::factory()->for($product)->archived()->withStock(5)->create([
+            'attributes' => ['Size' => 'M'], 'options_signature' => 'size:m', 'position' => 0,
+        ]);
+        $expected = ProductVariant::factory()->for($product)->withStock(1)->create([
+            'attributes' => ['Size' => 'L'], 'options_signature' => 'size:l', 'position' => 1,
+        ]);
+        ProductVariant::factory()->for($product)->withStock(5)->create([
+            'attributes' => ['Size' => 'XL'], 'options_signature' => 'size:xl', 'position' => 1,
+        ]);
+
+        $this->getJson("/api/stores/{$store->slug}/products")->assertOk()
+            ->assertJsonPath('data.0.default_variant_id', $expected->id);
+    });
+
+    it('returns a null default_variant_id when no variant has stock', function () {
+        $store = Store::factory()->sellable()->create();
+        $product = Product::factory()->for($store)->active()->create();
+        ProductVariant::factory()->for($product)->create();
+
+        $this->getJson("/api/stores/{$store->slug}/products")->assertOk()
+            ->assertJsonPath('data.0.default_variant_id', null);
+    });
+
+    it('sets has_options when the product has more than one non-archived variant', function () {
+        $store = Store::factory()->sellable()->create();
+        $single = Product::factory()->for($store)->active()->create();
+        ProductVariant::factory()->for($single)->withStock(1)->create([
+            'attributes' => ['Size' => 'S'], 'options_signature' => 'size:s',
+        ]);
+        ProductVariant::factory()->for($single)->archived()->create([
+            'attributes' => ['Size' => 'M'], 'options_signature' => 'size:m',
+        ]);
+        $multiple = Product::factory()->for($store)->active()->create();
+        ProductVariant::factory()->for($multiple)->withStock(1)->create([
+            'attributes' => ['Size' => 'S'], 'options_signature' => 'size:s',
+        ]);
+        ProductVariant::factory()->for($multiple)->withStock(1)->create([
+            'attributes' => ['Size' => 'M'], 'options_signature' => 'size:m',
+        ]);
+
+        $cards = collect($this->getJson("/api/stores/{$store->slug}/products")->assertOk()->json('data'))->keyBy('id');
+
+        expect($cards[$single->id]['has_options'])->toBeFalse()
+            ->and($cards[$multiple->id]['has_options'])->toBeTrue();
+    });
+
+    it('adds width, height and alt text to the product card image', function () {
+        $store = Store::factory()->sellable()->create();
+        $product = Product::factory()->for($store)->active()->create();
+        ProductImage::factory()->for($product)->create(['width' => 800, 'height' => 600, 'alt_text' => 'Red hoodie']);
+        ProductVariant::factory()->for($product)->withStock(1)->create();
+
+        $response = $this->getJson("/api/stores/{$store->slug}/products")->assertOk();
+
+        expect($response->json('data.0.image'))->toHaveKeys(['urls', 'width', 'height', 'alt_text'])
+            ->and($response->json('data.0.image.width'))->toBe(800)
+            ->and($response->json('data.0.image.height'))->toBe(600)
+            ->and($response->json('data.0.image.alt_text'))->toBe('Red hoodie');
+    });
+
+    it('includes the store theme on product cards', function () {
+        $store = Store::factory()->sellable()->create(['theme' => ['primary_color' => '#112233']]);
+        $product = Product::factory()->for($store)->active()->create();
+        ProductVariant::factory()->for($product)->withStock(1)->create();
+
+        $this->getJson("/api/stores/{$store->slug}/products")->assertOk()
+            ->assertJsonPath('data.0.store.theme.primary_color', '#112233');
+    });
+
+    it('includes the category Arabic name on the product page', function () {
+        $root = Category::factory()->create();
+        $category = Category::factory()->create(['parent_id' => $root->id, 'name' => 'Hoodies', 'name_ar' => 'ملابس صوفية']);
+        $store = Store::factory()->sellable()->create();
+        $product = Product::factory()->for($store)->active()->create(['category_id' => $category->id]);
+        ProductVariant::factory()->for($product)->withStock(1)->create();
+
+        $this->getJson("/api/stores/{$store->slug}/products/{$product->slug}")->assertOk()
+            ->assertJsonPath('data.category.name', 'Hoodies')
+            ->assertJsonPath('data.category.name_ar', 'ملابس صوفية');
+    });
+
+    it('includes width and height on product page images', function () {
+        $store = Store::factory()->sellable()->create();
+        $product = Product::factory()->for($store)->active()->create();
+        ProductImage::factory()->for($product)->create(['width' => 1200, 'height' => 900]);
+        ProductVariant::factory()->for($product)->withStock(1)->create();
+
+        $this->getJson("/api/stores/{$store->slug}/products/{$product->slug}")->assertOk()
+            ->assertJsonPath('data.images.0.width', 1200)
+            ->assertJsonPath('data.images.0.height', 900);
+    });
+
+    it('includes the store theme and product count on the product page store card', function () {
+        $store = Store::factory()->sellable()->create(['theme' => ['primary_color' => '#445566']]);
+        $product = Product::factory()->for($store)->active()->create();
+        Product::factory()->for($store)->create();
+        ProductVariant::factory()->for($product)->withStock(1)->create();
+
+        $this->getJson("/api/stores/{$store->slug}/products/{$product->slug}")->assertOk()
+            ->assertJsonPath('data.store.theme.primary_color', '#445566')
+            ->assertJsonPath('data.store.product_count', 1);
     });
 });
 

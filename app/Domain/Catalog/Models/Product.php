@@ -64,10 +64,11 @@ class Product extends Model
     protected function withCardRelations(Builder $query): void
     {
         $query->with([
-            'store:id,slug,name,description,logo_object_key',
+            'store:id,slug,name,description,logo_object_key,theme',
             'variants' => fn (HasMany $variantQuery) => $variantQuery
                 ->where('status', VariantStatus::Active)
-                ->orderBy('position'),
+                ->orderBy('position')
+                ->orderBy('id'),
             'images' => fn (HasMany $imageQuery) => $imageQuery
                 ->orderBy('sort_order')
                 ->orderBy('id'),

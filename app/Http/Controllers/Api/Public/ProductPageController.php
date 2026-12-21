@@ -23,6 +23,9 @@ class ProductPageController extends Controller
             throw new ApiException(ErrorCode::NotFound, 'The requested product was not found.');
         }
 
+        $store->loadPublicProductCount();
+        $product->setRelation('store', $store);
+
         return new ProductPageResource($product);
     }
 }
