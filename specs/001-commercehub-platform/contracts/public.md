@@ -13,7 +13,7 @@ Called by Next.js Server Components (ISR pages) and the BFF. Only sellable store
 | `GET /api/stores/{slug}` | Store landing page | `{ store: StoreCard + theme, page: { sections: published_sections, published_at } }` | `404 STORE_UNAVAILABLE` with `{ store: { slug, name } }` when suspended/unsellable (frontend shows "Store unavailable") | FR-SP-1, FR-ST-4 |
 | `GET /api/stores/{slug}/products` | Store product list, paginated, `?category=` | `ProductCard[]` | as above | US-DISC-03 |
 | `GET /api/stores/{slug}/products/{productSlug}` | Product page (no stock) | `{ id, slug, name, description, category, images[], variants: [{ id, sku, attributes, price_cents, compare_at_price_cents, position }], store: StoreCard }` | `404` | US-DISC-03 |
-| `GET /api/categories` | Category tree (2 levels, active) | `[{ id, slug, name, children: [...] }]` | — | FR-CA-3 |
+| `GET /api/categories` | Category tree (2 levels, active) | `[{ id, slug, name, name_ar, children: [{ id, slug, name, name_ar }] }]` | — | FR-CA-3 |
 | `GET /api/search?q=&page=` | Global search, `q` ≥ 2 chars, throttle `search` | `ProductCard[]` each with `store: { slug, name }` | `422` short query | US-DISC-01 |
 | `GET /api/variants/availability?ids=1,2,3` | Live stock (≤ 50 ids), throttle `availability` | `[{ variant_id, available, purchasable }]` (`available = on_hand − reserved`; `purchasable` false if archived or store unsellable) | `422` | NFR-PERF-2 |
 

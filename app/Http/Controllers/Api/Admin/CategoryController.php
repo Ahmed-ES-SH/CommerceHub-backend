@@ -20,8 +20,9 @@ class CategoryController extends Controller
     public function index(): AnonymousResourceCollection
     {
         $categories = Category::query()
+            ->withUsage()
             ->whereNull('parent_id')
-            ->with(['children' => fn ($query) => $query->orderBy('sort_order')->orderBy('id')])
+            ->with(['children' => fn ($query) => $query->withUsage()->orderBy('sort_order')->orderBy('id')])
             ->orderBy('sort_order')
             ->orderBy('id')
             ->get();

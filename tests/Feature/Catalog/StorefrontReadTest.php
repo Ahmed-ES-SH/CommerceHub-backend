@@ -197,8 +197,8 @@ describe('US4 US-DISC-03 store product list and product page', function () {
 
 describe('US4 FR-CA-3 category tree', function () {
     it('returns a two-level tree of active categories only', function () {
-        $root = Category::factory()->create(['name' => 'Apparel', 'slug' => 'apparel']);
-        Category::factory()->create(['parent_id' => $root->id, 'name' => 'Hoodies', 'slug' => 'hoodies']);
+        $root = Category::factory()->create(['name' => 'Apparel', 'name_ar' => 'ملابس', 'slug' => 'apparel']);
+        Category::factory()->create(['parent_id' => $root->id, 'name' => 'Hoodies', 'name_ar' => 'ملابس صوفية', 'slug' => 'hoodies']);
         Category::factory()->inactive()->create(['parent_id' => $root->id, 'name' => 'Retired', 'slug' => 'retired']);
         $inactiveRoot = Category::factory()->inactive()->create(['name' => 'Hidden Root', 'slug' => 'hidden-root']);
         Category::factory()->create(['parent_id' => $inactiveRoot->id, 'name' => 'Hidden Child', 'slug' => 'hidden-child']);
@@ -208,9 +208,11 @@ describe('US4 FR-CA-3 category tree', function () {
         $tree = $response->json('data');
 
         expect($tree)->toHaveCount(1)
-            ->and($tree[0])->toHaveKeys(['id', 'slug', 'name', 'children'])
+            ->and($tree[0])->toHaveKeys(['id', 'slug', 'name', 'name_ar', 'children'])
             ->and($tree[0]['slug'])->toBe('apparel')
+            ->and($tree[0]['name_ar'])->toBe('ملابس')
             ->and($tree[0]['children'])->toHaveCount(1)
-            ->and($tree[0]['children'][0]['slug'])->toBe('hoodies');
+            ->and($tree[0]['children'][0]['slug'])->toBe('hoodies')
+            ->and($tree[0]['children'][0]['name_ar'])->toBe('ملابس صوفية');
     });
 });
