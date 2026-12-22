@@ -13,7 +13,9 @@ use App\Domain\Orders\Actions\ExpireOrder;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\OrderStatusAxis;
+use App\Domain\Orders\Enums\OrderStatusReason;
 use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Actions\CloseUnpaidOrder;
 use App\Domain\Payments\Data\CheckoutPages;
 use App\Domain\Payments\Data\CheckoutSessionRequest;
 use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
@@ -47,7 +49,7 @@ class StartCheckout
 
     public function __construct(
         private QuoteCheckout $quoteCheckout,
-        private AbandonPendingOrder $abandonPendingOrder,
+        private CloseUnpaidOrder $closeUnpaidOrder,
         private ReserveStock $reserveStock,
         private ExpireOrder $expireOrder,
         private StripeGateway $stripe,
@@ -94,7 +96,7 @@ class StartCheckout
         $paymentMethodConfigurationId = $this->paymentMethodConfigurationId();
 
         if ($pendingOrder !== null) {
-            $this->abandonPendingOrder->handle($pendingOrder);
+            $this->closeUnpaidOrder->handle($pendingOrder, OrderStatusReason::CustomerAbandoned, OrderActorType::Customer, $user->id);
         }
 
         $order = $this->createOrder($user, $store, $shippingAddress);

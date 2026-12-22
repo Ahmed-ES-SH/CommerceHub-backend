@@ -3,7 +3,6 @@
 use App\Domain\Cart\Models\CartItem;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
-use App\Domain\Inventory\Actions\ReserveStock;
 use App\Domain\Inventory\Enums\InventoryMovementType;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Ledger\Enums\LedgerEntryType;
@@ -12,7 +11,6 @@ use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
-use App\Domain\Orders\Models\OrderItem;
 use App\Domain\Orders\Models\OrderStatusChange;
 use App\Domain\Payments\Enums\PaymentEventOutcome;
 use App\Domain\Payments\Jobs\ProcessPaymentEvent;
@@ -22,23 +20,6 @@ use App\Domain\Payments\Models\PaymentEvent;
  * The payment confirmation (FR-025, FR-028, FR-010): only a verified event confirms an order, and
  * it does so once. ProcessPaymentEvent runs the handler registered in config/commerce.php.
  */
-
-/**
- * A pending order for 2 of 5 units, reserved, with the same line still in the shopper's cart.
- */
-function reservedOrder(): Order
-{
-    $order = Order::factory()->pendingPayment()->create(['grand_total_cents' => 12900, 'platform_fee_cents' => 500]);
-    $variant = ProductVariant::factory()
-        ->for(Product::factory()->active()->state(['store_id' => $order->store_id]))
-        ->withStock(5)
-        ->create();
-    OrderItem::factory()->for($order)->create(['variant_id' => $variant->id, 'quantity' => 2]);
-    CartItem::factory()->create(['user_id' => $order->user_id, 'variant_id' => $variant->id, 'quantity' => 2]);
-    app(ReserveStock::class)->handle($order, OrderActorType::Customer, $order->user_id);
-
-    return $order->refresh();
-}
 
 /**
  * @param  array<string, mixed>  $sessionChanges  overrides of the Checkout Session in the payload

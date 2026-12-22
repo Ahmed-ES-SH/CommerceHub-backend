@@ -310,6 +310,8 @@ of an order is `grand_total_cents − platform_fee_cents`.
 Types: `refund_failed`, `auto_refund_amount_mismatch`, `auto_refund_order_not_payable` (order
 required, DB), `webhook_processing_failed` (order optional). One open alert per `(type, order_id)`
 (DB partial unique); raised with `insertOrIgnore` after commit. `message` ≤ 500 chars, no secrets.
+A new alert also writes one error line to the log, with its type and ids only; a repeat of an open one
+writes nothing.
 Resolve sets `resolved_at`, `resolved_by`, `resolution_note`.
 
 ### Hidden personal data for demo viewers (Demo)

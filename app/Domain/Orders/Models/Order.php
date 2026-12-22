@@ -77,6 +77,14 @@ class Order extends Model
     }
 
     /**
+     * Whether the id names this order's own Checkout Session, the only one whose events may change it.
+     */
+    public function ownsCheckoutSession(?string $sessionId): bool
+    {
+        return $sessionId !== null && $sessionId === $this->stripe_checkout_session_id;
+    }
+
+    /**
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo

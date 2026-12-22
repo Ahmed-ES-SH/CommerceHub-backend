@@ -130,9 +130,9 @@ backend/
 │   │   ├── Catalog/       # Category, Product, ProductVariant, ProductImage, search, featured
 │   │   ├── Inventory/     # Reserve/Commit/Release/Restock/AdjustStock, InventoryMovement
 │   │   ├── Cart/          # CartItem, PreviewCart, MergeGuestCart, CartHash
-│   │   ├── Checkout/      # ComputeOrderTotals, StartCheckout, AbandonPendingOrder
+│   │   ├── Checkout/      # ComputeOrderTotals, StartCheckout
 │   │   ├── Orders/        # Order, OrderItem, status enums, TransitionOrder, ExpireOrder, fulfillment, cancel
-│   │   ├── Payments/      # PaymentEvent, webhook handlers, RefundOrder job, StripeGateway
+│   │   ├── Payments/      # PaymentEvent, webhook handlers, CloseUnpaidOrder, RefundOrder job, StripeGateway
 │   │   ├── Coupons/       # Coupon, eligibility, consume/release
 │   │   ├── Newsletter/    # Subscriber, subscribe/unsubscribe, CSV export
 │   │   ├── Alerts/        # AdminAlert, RaiseAdminAlert, resolve

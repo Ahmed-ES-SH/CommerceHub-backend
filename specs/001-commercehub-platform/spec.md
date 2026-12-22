@@ -587,7 +587,9 @@ export the list as the vendor; another vendor cannot see the list.
 - **FR-044**: The platform MUST provide one demo account per role, a read-only demo admin, restrictions
   for demo vendor and shopper, and a nightly reset. [FR-ID-3, FR-DM-1]
 - **FR-049**: Responses to the demo admin and the demo vendor MUST hide names, emails and addresses of
-  real people (search and the subscriber export included). Seeded people stay visible.
+  real people (search and the subscriber export included). Seeded people stay visible. All three demo
+  logins, the demo customer included, MUST see only a hidden name, the city and the country on orders
+  placed with a demo login.
   [US-DEMO-02 AC2, FR-DM-2, PRD OQ-23]
 - **FR-045**: Every blocked action MUST explain itself to the user (demo notice, suspended banner, merge
   adjustments, store unavailable, coupon below free shipping).

@@ -44,7 +44,7 @@ Only this endpoint reads `merge_id`; the guest preview ignores it.
 | `GET /api/checkout/{storeSlug}/quote?coupon=` | — | `{ store, items, totals: { subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }, coupon: { code, applied, below_free_shipping_notice } \| null }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 COUPON_*`, `429` | US-CHK-01 AC5 |
 | `POST /api/checkout/{storeSlug}` | `{ shipping_address: { recipient_name, line1, line2?, city, state?, postal_code, country (ISO-2), phone? }, coupon_code? }` | `201` (new) or `200` (reused) `{ data: { order_id, number, checkout_url, reserved_until, reused: bool } }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 INSUFFICIENT_STOCK` (`details.variant_ids`), `422 COUPON_*`, `409 ORDER_ALREADY_PAID` (`details.order_number`), `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-01, US-CHK-02, FR-CO-1..3 |
 | `GET /api/orders/{number}/status` | — | `{ number, status, payment_status, fulfillment_status }` (return page polls this; never confirms anything) | `404` (other user's order) | US-CHK-03 AC1 |
-| `POST /api/orders/{number}/abandon` | — | `200 OrderDetail` (`expired`) | `404`, `409 ORDER_ALREADY_PAID` (`details.order_number`), `409 ILLEGAL_TRANSITION`, `429` | US-CHK-04 AC2 |
+| `POST /api/orders/{number}/abandon` | — | `200 OrderDetail` (`expired`) | `404` (other user's order), `409 ORDER_ALREADY_PAID` (`details.order_number`), `409 ILLEGAL_TRANSITION`, `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-04 AC2 |
 | `GET /api/orders` (P1) | `?page=` | `OrderSummary[]` newest first across stores | — | US-ORD-04 |
 | `GET /api/orders/{number}` | — | `OrderDetail` | `404` | US-ORD-04 |
 | `POST /api/orders/{number}/cancel` (P1) | — | `200 OrderDetail` (`cancelled` / `refund_pending`) | `409 ORDER_NOT_CANCELLABLE` | US-ORD-03 |
@@ -68,6 +68,14 @@ Starting a checkout:
   always the shopper's own.
 - **`429`:** either the limit was reached, or another request is still preparing this checkout. Both
   send `Retry-After`, the second one always `5`; trying again then returns that request's order.
+
+Abandoning an order closes its payment page first, then ends the order and frees its stock:
+
+- An order that has already expired is returned as it is (`200`), so asking twice is safe.
+- `ORDER_ALREADY_PAID`: the shopper paid before the page could be closed. The payment wins and the order
+  keeps its state.
+- `ILLEGAL_TRANSITION`: the order was cancelled.
+- `PAYMENT_PROVIDER_UNAVAILABLE`: Stripe didn't answer. The order still waits for payment.
 
 `OrderSummary` = `{ number, store: { slug, name }, created_at, grand_total_cents, status,
 payment_status, fulfillment_status }`. `OrderDetail` adds:

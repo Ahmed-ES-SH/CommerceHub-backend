@@ -105,14 +105,17 @@ describe('FR-028 outbound Stripe writes', function () {
             ->and($request['params']['line_items'][0]['price_data']['currency'])->toBe('usd');
     });
 
-    it('expires a Checkout Session with its idempotency key', function () {
+    it('expires a Checkout Session with a new idempotency key for each attempt', function () {
         $order = Order::factory()->create(['stripe_checkout_session_id' => 'cs_test_9']);
         $stripe = fakeStripeHttpClient();
 
         app(StripeGateway::class)->expireCheckoutSession(ExpireSessionRequest::forOrder($order));
+        app(StripeGateway::class)->expireCheckoutSession(ExpireSessionRequest::forOrder($order));
 
+        [$firstKey, $secondKey] = array_map(fn (array $request): string => $request['headers']['Idempotency-Key'], $stripe->requests);
         expect($stripe->requests[0]['url'])->toEndWith('/v1/checkout/sessions/cs_test_9/expire')
-            ->and($stripe->requests[0]['headers']['Idempotency-Key'])->toBe("expire-session-{$order->id}");
+            ->and($firstKey)->toStartWith("expire-session-{$order->id}-")
+            ->and($secondKey)->toStartWith("expire-session-{$order->id}-")->not->toBe($firstKey);
     });
 
     it('accepts that a session is closed when Stripe refuses because it already expired', function () {

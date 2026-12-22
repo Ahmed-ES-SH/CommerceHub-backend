@@ -1,11 +1,19 @@
 <?php
 
+use App\Domain\Cart\Models\CartItem;
+use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
+use App\Domain\Inventory\Actions\ReserveStock;
+use App\Domain\Orders\Enums\OrderActorType;
+use App\Domain\Orders\Models\Order;
+use App\Domain\Orders\Models\OrderItem;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /*
@@ -128,4 +136,30 @@ function captureLogs(): ArrayObject
     });
 
     return $lines;
+}
+
+/**
+ * A pending order for 2 of 5 units, reserved, with the same line still in the shopper's cart
+ * and an open payment page.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function reservedOrder(array $attributes = []): Order
+{
+    $order = Order::factory()->pendingPayment()->create([
+        'grand_total_cents' => 12900,
+        'platform_fee_cents' => 500,
+        'stripe_checkout_session_id' => 'cs_test_'.Str::random(12),
+        'checkout_url' => 'https://checkout.stripe.test',
+        ...$attributes,
+    ]);
+    $variant = ProductVariant::factory()
+        ->for(Product::factory()->active()->state(['store_id' => $order->store_id]))
+        ->withStock(5)
+        ->create();
+    OrderItem::factory()->for($order)->create(['variant_id' => $variant->id, 'quantity' => 2]);
+    CartItem::factory()->create(['user_id' => $order->user_id, 'variant_id' => $variant->id, 'quantity' => 2]);
+    app(ReserveStock::class)->handle($order, OrderActorType::Customer, $order->user_id);
+
+    return $order->refresh();
 }

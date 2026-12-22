@@ -120,7 +120,10 @@ class ProcessPaymentEvent implements ShouldQueue
     {
         $error = SecretRedactor::redact($exception->getMessage());
 
-        Log::error('Ignored a Stripe event that no longer fits the order state.', [
+        $isExpected = $exception instanceof PaymentEventNotApplicable && $exception->isExpected;
+        $writeLog = $isExpected ? Log::info(...) : Log::error(...);
+
+        $writeLog('Ignored a Stripe event that no longer fits the order state.', [
             'payment_event_id' => $this->paymentEvent->id,
             'type' => $this->paymentEvent->type,
             'error' => $error,

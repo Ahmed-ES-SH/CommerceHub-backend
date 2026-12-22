@@ -1,6 +1,8 @@
 <?php
 
+use App\Domain\Payments\Handlers\AsyncPaymentFailed;
 use App\Domain\Payments\Handlers\CheckoutSessionCompleted;
+use App\Domain\Payments\Handlers\CheckoutSessionExpired;
 
 return [
 
@@ -30,6 +32,8 @@ return [
     'checkout_session_minutes' => 31, // Stripe's minimum is 30, measured when it receives the request.
     'checkout_reuse_min_minutes_left' => 5,
     'checkout_lock_wait_seconds' => 10, // How long a second tab waits for the first one's payment page.
+    'stale_order_grace_minutes' => 5, // Stripe's own webhook gets this long before orders:expire-stale steps in.
+    'stale_order_batch_size' => 100, // Orders one run of orders:expire-stale ends at most.
 
     /*
     |--------------------------------------------------------------------------
@@ -123,6 +127,8 @@ return [
     'webhook_handlers' => [
         'checkout.session.completed' => CheckoutSessionCompleted::class,
         'checkout.session.async_payment_succeeded' => CheckoutSessionCompleted::class,
+        'checkout.session.async_payment_failed' => AsyncPaymentFailed::class,
+        'checkout.session.expired' => CheckoutSessionExpired::class,
     ],
 
 ];

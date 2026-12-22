@@ -303,8 +303,9 @@ describe('US1 AC5 FR-023 changed cart', function () {
         expect(OrderStatusChange::query()->where('order_id', $oldOrder->id)->where('to_value', 'expired')->sole())
             ->reason->toBe(OrderStatusReason::CustomerAbandoned)
             ->actor_type->toBe(OrderActorType::Customer);
-        expect(array_map(fn (object $request): string => $request->idempotencyKey, $stripe->requests))
-            ->toBe(["checkout-order-{$oldOrder->id}", "expire-session-{$oldOrder->id}", "checkout-order-{$newOrder->id}"]);
+        expect($stripe->requests)->toHaveCount(3)
+            ->and($stripe->requests[1])->toBeInstanceOf(ExpireSessionRequest::class)->checkoutSessionId->toBe('cs_test_1')
+            ->and($stripe->requests[2]->idempotencyKey)->toBe("checkout-order-{$newOrder->id}");
     });
 
     it('SC-008 replaces the order when a price changed, so the old total is never charged', function (int $newPriceCents, int $newTotalCents) {

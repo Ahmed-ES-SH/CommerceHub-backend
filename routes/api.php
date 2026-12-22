@@ -84,6 +84,7 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
     });
 
     Route::get('orders/{number}', [OrderController::class, 'show'])->name('orders.show');
+    Route::post('orders/{number}/abandon', [OrderController::class, 'abandon'])->middleware('throttle:checkout')->name('orders.abandon');
     Route::get('orders/{number}/status', OrderStatusController::class)->name('orders.status');
 
     // Vendor: the user's own store; mutations blocked while suspended
