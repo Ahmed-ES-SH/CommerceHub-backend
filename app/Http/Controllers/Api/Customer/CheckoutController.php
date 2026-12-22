@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Checkout\StartCheckoutRequest;
 use App\Http\Resources\CheckoutQuoteResource;
 use App\Http\Resources\StartedCheckoutResource;
+use App\Support\EmailLocale;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,7 +30,7 @@ class CheckoutController extends Controller
     public function store(StartCheckoutRequest $request, string $storeSlug, FindPublicStore $findPublicStore, StartCheckout $startCheckout): JsonResponse
     {
         $store = $findPublicStore->handle($storeSlug);
-        $checkout = $startCheckout->handle($request->user(), $store, $request->shippingAddress());
+        $checkout = $startCheckout->handle($request->user(), $store, $request->shippingAddress(), EmailLocale::of($request));
 
         return (new StartedCheckoutResource($checkout))
             ->response()

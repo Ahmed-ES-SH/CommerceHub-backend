@@ -15,21 +15,23 @@ final readonly class CheckoutSessionRequest
         public int $orderId,
         public string $orderNumber,
         public int $amountCents,
-        public ?string $paymentMethodConfigurationId,
+        public string $paymentMethodConfigurationId,
         public CarbonImmutable $expiresAt,
         public string $successUrl,
+        public string $cancelUrl,
     ) {}
 
-    public static function forOrder(Order $order): self
+    public static function forOrder(Order $order, CheckoutPages $pages, string $paymentMethodConfigurationId): self
     {
         return new self(
             idempotencyKey: "checkout-order-{$order->id}",
             orderId: $order->id,
             orderNumber: $order->number,
             amountCents: $order->grand_total_cents,
-            paymentMethodConfigurationId: config('services.stripe.payment_method_configuration'),
+            paymentMethodConfigurationId: $paymentMethodConfigurationId,
             expiresAt: CarbonImmutable::now()->addMinutes(config('commerce.checkout_session_minutes')),
-            successUrl: str_replace('{number}', $order->number, config('commerce.checkout_return_url')),
+            successUrl: $pages->successUrl($order->number),
+            cancelUrl: $pages->cancelUrl($order->number),
         );
     }
 }

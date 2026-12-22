@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Data\CheckoutPages;
 use App\Domain\Payments\Data\CheckoutSessionRequest;
 use App\Domain\Payments\Data\ExpireSessionRequest;
 use App\Domain\Payments\Data\RefundRequest;
@@ -8,9 +9,11 @@ use App\Domain\Payments\Exceptions\CheckoutSessionCompleted;
 use App\Domain\Payments\Exceptions\InvalidWebhookEvent;
 use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
 use App\Domain\Payments\StripeGateway;
+use App\Domain\Stores\Models\Store;
 use Illuminate\Support\Facades\Date;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
+use Stripe\HttpClient\CurlClient;
 
 /*
  * StripeGateway is the only class that talks to Stripe (FR-028, FR-034, research R6). Stripe is
@@ -24,7 +27,7 @@ function fakeStripeHttpClient(int $status = 200, array $body = ['id' => 'obj_tes
 {
     $client = new class implements ClientInterface
     {
-        /** @var list<array{method: string, url: string, headers: array<string, string>, params: array<string, mixed>}> */
+        /** @var list<array{method: string, url: string, headers: array<string, string>, params: array<string, mixed>, maxRetries: ?int}> */
         public array $requests = [];
 
         public int $status = 200;
@@ -42,7 +45,7 @@ function fakeStripeHttpClient(int $status = 200, array $body = ['id' => 'obj_tes
                 $headerMap[$name] = $value;
             }
 
-            $this->requests[] = ['method' => $method, 'url' => $absUrl, 'headers' => $headerMap, 'params' => $params];
+            $this->requests[] = ['method' => $method, 'url' => $absUrl, 'headers' => $headerMap, 'params' => $params, 'maxRetries' => $maxNetworkRetries];
 
             [$status, $body] = array_shift($this->responses) ?? [$this->status, $this->body];
 
@@ -57,12 +60,15 @@ function fakeStripeHttpClient(int $status = 200, array $body = ['id' => 'obj_tes
     return $client;
 }
 
+function sessionRequestFor(Order $order): CheckoutSessionRequest
+{
+    return CheckoutSessionRequest::forOrder($order, CheckoutPages::of($order->store, 'en'), 'pmc_test_123');
+}
+
 beforeEach(function () {
     config([
         'services.stripe.secret' => 'sk_test_fake',
-        'services.stripe.payment_method_configuration' => 'pmc_test_123',
         'services.stripe.webhook_secret' => 'whsec_platform',
-        'commerce.checkout_return_url' => 'https://shop.test/orders/{number}/return',
     ]);
 });
 
@@ -73,10 +79,10 @@ afterEach(function () {
 describe('FR-028 outbound Stripe writes', function () {
     it('creates a platform Checkout Session for the order total with its idempotency key', function () {
         Date::setTestNow('2026-12-09 12:00:00');
-        $order = Order::factory()->create();
+        $order = Order::factory()->for(Store::factory()->sellable()->state(['slug' => 'cedar']))->create();
         $stripe = fakeStripeHttpClient(body: ['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.test/cs_test_1']);
 
-        $session = app(StripeGateway::class)->createCheckoutSession(CheckoutSessionRequest::forOrder($order));
+        $session = app(StripeGateway::class)->createCheckoutSession(sessionRequestFor($order));
 
         expect($session)->toBe(['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.test/cs_test_1']);
 
@@ -88,8 +94,9 @@ describe('FR-028 outbound Stripe writes', function () {
                 'client_reference_id' => $order->number,
                 'metadata' => ['order_id' => (string) $order->id],
                 'payment_method_configuration' => 'pmc_test_123',
-                'expires_at' => now()->addMinutes(30)->getTimestamp(),
-                'success_url' => "https://shop.test/orders/{$order->number}/return",
+                'expires_at' => now()->addMinutes(31)->getTimestamp(),
+                'success_url' => "https://shop.test/en/checkout/cedar/return?order={$order->number}",
+                'cancel_url' => "https://shop.test/en/checkout/cedar/return?order={$order->number}&canceled=1",
                 'payment_intent_data' => ['metadata' => ['order_id' => (string) $order->id]],
             ])
             ->and($request['params']['payment_intent_data'])->not->toHaveKey('application_fee_amount')
@@ -128,8 +135,9 @@ describe('FR-028 outbound Stripe writes', function () {
             [200, ['id' => 'cs_test_9', 'object' => 'checkout.session', 'status' => 'complete']],
         ];
 
-        app(StripeGateway::class)->expireCheckoutSession(ExpireSessionRequest::forOrder($order));
-    })->throws(CheckoutSessionCompleted::class);
+        expect(fn () => app(StripeGateway::class)->expireCheckoutSession(ExpireSessionRequest::forOrder($order)))
+            ->toThrow(fn (CheckoutSessionCompleted $exception) => expect($exception->details)->toBe(['order_number' => $order->number]));
+    });
 
     it('refunds the full payment on the platform account', function () {
         $order = Order::factory()->paid()->create(['stripe_payment_intent_id' => 'pi_test_7']);
@@ -149,8 +157,20 @@ describe('FR-028 outbound Stripe writes', function () {
         $order = Order::factory()->create();
         fakeStripeHttpClient(500, ['error' => ['type' => 'api_error', 'message' => 'Stripe is down']]);
 
-        app(StripeGateway::class)->createCheckoutSession(CheckoutSessionRequest::forOrder($order));
+        app(StripeGateway::class)->createCheckoutSession(sessionRequestFor($order));
     })->throws(PaymentProviderUnavailable::class);
+});
+
+describe('slow Stripe', function () {
+    it('stops a call after 10 seconds, 5 of them to connect, and never retries it', function () {
+        $stripe = fakeStripeHttpClient();
+
+        app(StripeGateway::class)->expireCheckoutSession(new ExpireSessionRequest('key', 'cs_test_9', 'CH-000001'));
+
+        // The real HTTP client, which the fake replaces for this request.
+        expect(CurlClient::instance())->getTimeout()->toBe(10)->getConnectTimeout()->toBe(5)
+            ->and($stripe->requests[0]['maxRetries'])->toBe(0);
+    });
 });
 
 describe('FR-034 inbound webhook verification', function () {

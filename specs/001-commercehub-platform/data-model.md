@@ -234,7 +234,8 @@ A guest cart merge that was already done, so a retry does not add the quantities
 #### Payment status axis (`PaymentStatus`)
 
 `unpaid → paid | failed`; `paid → refund_pending`; `refund_pending → refunded | refund_failed`;
-`failed → paid` only inside the auto-refund path. Allowed `(status, payment_status)` pairs follow
+`refunded → refund_failed`, because a bank can return a refund that Stripe first reported as succeeded;
+`failed → paid` only inside the auto-refund path. `refund_failed` is final. Allowed `(status, payment_status)` pairs follow
 `orders_axes_consistency_check`.
 
 #### Fulfillment axis (`FulfillmentStatus`)
@@ -246,7 +247,7 @@ sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
 
 | Flow | Before transaction | In one transaction | After commit |
 |---|---|---|---|
-| Start checkout | load cart, compute hash; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url; on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
+| Start checkout | load cart, compute hash and total; reuse the pending order when both are unchanged; check `FRONTEND_URL` and `STRIPE_PMC_ID`; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url; on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
 | Abandon | Stripe expire session (409 `ORDER_ALREADY_PAID` if complete) | release stock, release coupon, `expired`/`CUSTOMER_ABANDONED`, history | revalidate nothing |
 | Session completed (pending, amount OK) | — | lock order, commit stock, `confirmed`/`paid`, clear cart rows, history with `payment_event_id` | confirmation email (P1) |
 | Session completed (pending, amount mismatch) | — | lock, release stock, `cancelled`, `paid → refund_pending`, history (`AMOUNT_MISMATCH`); coupon stays consumed (released only on `expired`, FR-035) | refund job, alert `auto_refund_amount_mismatch` |
@@ -254,7 +255,7 @@ sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
 | Session expired / async failed | — | release stock, release coupon, `expired` with reason | — |
 | Store suspended | Stripe expire each pending session (queued job per order) | per order: release, release coupon, `expired`/`STORE_SUSPENDED` | revalidate |
 | Cancel paid order (P1) | — | `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`); no email yet |
-| Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`) | refund email on success; alert `refund_failed` and "refund delayed" email on failure. Never a ledger entry |
+| Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`); a late failure moves `refunded` to `refund_failed` | refund email on success; alert `refund_failed` and "refund delayed" email on failure. Never a ledger entry |
 
 ### OrderItem (Orders)
 
@@ -326,7 +327,11 @@ When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of 
   subscribers and the CSV export (there without the unsubscribe link). A subscriber without an account
   counts as seeded only with an `@example.com` address.
 - An order placed with one of the three demo logins keeps its address hidden too, because a visitor may
-  have typed a real one.
+  have typed a real one. That includes the person who is signed in with that login, the demo customer
+  too: everyone shares it, and order numbers count up, so one visitor could open another's order. Items,
+  totals and payment stay visible.
+- Every word of a name gets the same number of dots, so its length stays hidden. Hidden parts of an
+  address are sent as `null`.
 - `q` filters never match a hidden name or email.
 
 ### NewsletterSubscriber (Newsletter)
@@ -349,7 +354,7 @@ Models and factories only; no endpoints in this plan's P0/P1 scope.
 | `free_shipping_threshold_cents` | 30000 | spec §8.1 |
 | `platform_fee_bps` | 500 | spec §8.1 |
 | `cart_max_quantity` | 10 | spec §7.2 |
-| `checkout_session_minutes` | 30 | spec §9.4 |
+| `checkout_session_minutes` | 31 | spec §9.4: Stripe's minimum is 30 minutes, measured when Stripe receives the request |
 | `checkout_reuse_min_minutes_left` | 5 | spec §10.3 |
 | `store_resubmit_limit` | 3 per 24 h | OQ-9 default |
 | `vendor_funds_hold_days` | 7 | owner decision 2026-12-09 |

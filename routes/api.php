@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Customer\CartController;
 use App\Http\Controllers\Api\Customer\CheckoutController;
 use App\Http\Controllers\Api\Customer\EmailCodeController;
 use App\Http\Controllers\Api\Customer\MeController;
+use App\Http\Controllers\Api\Customer\OrderController;
 use App\Http\Controllers\Api\Customer\OrderStatusController;
 use App\Http\Controllers\Api\Customer\PasswordResetController;
 use App\Http\Controllers\Api\Customer\StoreController as CustomerStoreController;
@@ -77,11 +78,12 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
     Route::put('cart/items/{variantId}', [CartController::class, 'update'])->whereNumber('variantId')->name('cart.items.update');
     Route::delete('cart/items/{variantId}', [CartController::class, 'destroy'])->whereNumber('variantId')->name('cart.items.destroy');
 
-    Route::middleware('throttle:checkout')->prefix('checkout/{storeSlug}')->name('checkout.')->group(function () {
-        Route::get('quote', [CheckoutController::class, 'quote'])->name('quote');
-        Route::post('/', [CheckoutController::class, 'store'])->name('store');
+    Route::prefix('checkout/{storeSlug}')->name('checkout.')->group(function () {
+        Route::get('quote', [CheckoutController::class, 'quote'])->middleware('throttle:checkout-quote')->name('quote');
+        Route::post('/', [CheckoutController::class, 'store'])->middleware('throttle:checkout')->name('store');
     });
 
+    Route::get('orders/{number}', [OrderController::class, 'show'])->name('orders.show');
     Route::get('orders/{number}/status', OrderStatusController::class)->name('orders.status');
 
     // Vendor: the user's own store; mutations blocked while suspended

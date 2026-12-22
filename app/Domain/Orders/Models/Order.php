@@ -67,6 +67,16 @@ class Order extends Model
     }
 
     /**
+     * The payment page while the order can still be paid, otherwise null.
+     */
+    public function payableCheckoutUrl(): ?string
+    {
+        $isPayable = $this->status === OrderStatus::PendingPayment && $this->reserved_until->isFuture();
+
+        return $isPayable ? $this->checkout_url : null;
+    }
+
+    /**
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo

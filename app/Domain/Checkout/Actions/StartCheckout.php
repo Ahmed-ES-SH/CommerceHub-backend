@@ -14,6 +14,7 @@ use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\OrderStatusAxis;
 use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Data\CheckoutPages;
 use App\Domain\Payments\Data\CheckoutSessionRequest;
 use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
 use App\Domain\Payments\StripeGateway;
@@ -24,20 +25,23 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /**
  * Turns one store's cart into a pending order with reserved stock and a Stripe payment page
  * (FR-022..FR-024, data-model.md §Flows "Start checkout").
  *
- * A shopper has at most one pending order per store. An unchanged cart gets the same order back; a
- * changed one replaces it. The lock makes a second tab wait for the first one's payment page;
- * `orders_one_pending_per_store` still holds if the lock is lost. Stripe is called only before or
- * after the transaction that creates the order.
+ * A shopper has at most one pending order per store. An unchanged cart at an unchanged total gets the
+ * same order back; any other replaces it. The lock makes a second tab wait for the first one's
+ * payment page; `orders_one_pending_per_store` still holds if the lock is lost. Stripe is called only
+ * before or after the transaction that creates the order.
  */
 class StartCheckout
 {
     /**
-     * Longer than the slowest Stripe call (80 s timeout), so a live request never loses its lock.
+     * A live request must never lose its lock. The slowest one replaces an order with three Stripe
+     * calls (close the old page, read why Stripe refused, open the new page) of 10 seconds each
+     * (`services.stripe.timeout_seconds`, never retried). The rest is ample time for the database.
      */
     private const int LockSeconds = 120;
 
@@ -51,16 +55,17 @@ class StartCheckout
 
     /**
      * @param  array<string, string>  $shippingAddress  data-model.md `Order.shipping_address`
+     * @param  string  $locale  language of the page Stripe sends the shopper back to
      *
      * @throws ApiException CART_EMPTY, INSUFFICIENT_STOCK, STORE_UNAVAILABLE, ORDER_ALREADY_PAID,
      *                      PAYMENT_PROVIDER_UNAVAILABLE or TOO_MANY_REQUESTS
      */
-    public function handle(User $user, Store $store, array $shippingAddress): StartedCheckout
+    public function handle(User $user, Store $store, array $shippingAddress, string $locale): StartedCheckout
     {
         try {
             return Cache::lock("checkout:{$user->id}:{$store->id}", self::LockSeconds)->block(
                 config('commerce.checkout_lock_wait_seconds'),
-                fn (): StartedCheckout => $this->reuseOrStart($user, $store, $shippingAddress),
+                fn (): StartedCheckout => $this->reuseOrStart($user, $store, $shippingAddress, $locale),
             );
         } catch (LockTimeoutException $exception) {
             throw new CheckoutInProgress($exception);
@@ -70,7 +75,7 @@ class StartCheckout
     /**
      * @param  array<string, string>  $shippingAddress
      */
-    private function reuseOrStart(User $user, Store $store, array $shippingAddress): StartedCheckout
+    private function reuseOrStart(User $user, Store $store, array $shippingAddress, string $locale): StartedCheckout
     {
         $quote = $this->quoteCheckout->handle($user, $store);
         $pendingOrder = $user->orders()
@@ -84,13 +89,17 @@ class StartCheckout
             return new StartedCheckout($pendingOrder, isReused: true);
         }
 
+        // Missing settings fail here, before the old order ends or stock is reserved.
+        $pages = CheckoutPages::of($store, $locale);
+        $paymentMethodConfigurationId = $this->paymentMethodConfigurationId();
+
         if ($pendingOrder !== null) {
             $this->abandonPendingOrder->handle($pendingOrder);
         }
 
         $order = $this->createOrder($user, $store, $shippingAddress);
 
-        return new StartedCheckout($this->openPaymentPage($order), isReused: false);
+        return new StartedCheckout($this->openPaymentPage($order, $pages, $paymentMethodConfigurationId), isReused: false);
     }
 
     private function isReusable(Order $pendingOrder, CheckoutQuote $quote): bool
@@ -98,8 +107,23 @@ class StartCheckout
         $mustLastUntil = now()->addMinutes(config('commerce.checkout_reuse_min_minutes_left'));
 
         return $pendingOrder->cart_hash === CartHash::of($quote->cart->quantities())
+            && $pendingOrder->grand_total_cents === $quote->totals->grandTotalCents
             && $pendingOrder->checkout_url !== null
             && $pendingOrder->reserved_until->greaterThanOrEqualTo($mustLastUntil);
+    }
+
+    /**
+     * @throws RuntimeException when STRIPE_PMC_ID is not set
+     */
+    private function paymentMethodConfigurationId(): string
+    {
+        $configurationId = (string) config('services.stripe.payment_method_configuration');
+
+        if ($configurationId === '') {
+            throw new RuntimeException('STRIPE_PMC_ID is not configured, so no payment page can be opened.');
+        }
+
+        return $configurationId;
     }
 
     /**
@@ -186,9 +210,9 @@ class StartCheckout
      *
      * @throws PaymentProviderUnavailable
      */
-    private function openPaymentPage(Order $order): Order
+    private function openPaymentPage(Order $order, CheckoutPages $pages, string $paymentMethodConfigurationId): Order
     {
-        $request = CheckoutSessionRequest::forOrder($order);
+        $request = CheckoutSessionRequest::forOrder($order, $pages, $paymentMethodConfigurationId);
 
         try {
             $session = $this->stripe->createCheckoutSession($request);

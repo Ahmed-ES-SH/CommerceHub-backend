@@ -64,7 +64,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 403 | `STORE_NOT_WRITABLE` | Suspended store attempted a non-fulfillment mutation, cancelling an order included |
 | 404 | `NOT_FOUND` | Missing resource **or another store's resource** |
 | 404 | `STORE_UNAVAILABLE` | Store exists but cannot sell (newsletter, checkout entry) |
-| 409 | `ORDER_ALREADY_PAID` | Abandon raced with a completed payment |
+| 409 | `ORDER_ALREADY_PAID` | Abandon, or a checkout that replaces a pending order, raced with a completed payment; `details.order_number` is the paid order |
 | 409 | `ORDER_NOT_CANCELLABLE` | Cancel not allowed for the order's state |
 | 409 | `ILLEGAL_TRANSITION` | Store/order/fulfillment transition not allowed |
 | 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject) |
@@ -78,7 +78,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 422 | `COUPON_ALREADY_USED` | Same customer already holds this coupon |
 | 422 | `STORE_ALREADY_EXISTS` | User already owns a store |
 | 422 | `INSUFFICIENT_BALANCE` | Payout larger than the store's available balance |
-| 429 | `TOO_MANY_REQUESTS` | Throttle hit |
+| 429 | `TOO_MANY_REQUESTS` | Throttle hit, or the same checkout is still being prepared (`Retry-After: 5`) |
 | 429 | `RESUBMIT_LIMIT_REACHED` | More than 3 resubmissions in 24 h |
 | 502 | `PAYMENT_PROVIDER_UNAVAILABLE` | Stripe call failed at checkout; reservation released |
 
@@ -89,7 +89,8 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | `auth` | client IP | 10/min |
 | `cart-preview`, `availability` | client IP | 60/min |
 | `search` | client IP | 60/min |
-| `checkout` | user | 10/min |
+| `checkout-quote` | user | 60/min |
+| `checkout` | user | 10/min; starting a checkout and abandoning an order share it |
 | `store-registration` | user | 5/h |
 | `newsletter` | client IP | 5/min and 20/h |
 | `unsubscribe` | client IP | 20/h |

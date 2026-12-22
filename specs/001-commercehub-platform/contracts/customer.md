@@ -41,10 +41,10 @@ Only this endpoint reads `merge_id`; the guest preview ignores it.
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/checkout/{storeSlug}/quote?coupon=` | — | `{ store, items, totals: { subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }, coupon: { code, applied, below_free_shipping_notice } \| null }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 COUPON_*` | US-CHK-01 AC5 |
-| `POST /api/checkout/{storeSlug}` | `{ shipping_address: { recipient_name, line1, line2?, city, state?, postal_code, country (ISO-2), phone? }, coupon_code? }` | `201` (new) or `200` (reused) `{ data: { order_id, number, checkout_url, reserved_until, reused: bool } }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 INSUFFICIENT_STOCK` (`details.variant_ids`), `422 COUPON_*`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-01, US-CHK-02, FR-CO-1..3 |
+| `GET /api/checkout/{storeSlug}/quote?coupon=` | — | `{ store, items, totals: { subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }, coupon: { code, applied, below_free_shipping_notice } \| null }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 COUPON_*`, `429` | US-CHK-01 AC5 |
+| `POST /api/checkout/{storeSlug}` | `{ shipping_address: { recipient_name, line1, line2?, city, state?, postal_code, country (ISO-2), phone? }, coupon_code? }` | `201` (new) or `200` (reused) `{ data: { order_id, number, checkout_url, reserved_until, reused: bool } }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 INSUFFICIENT_STOCK` (`details.variant_ids`), `422 COUPON_*`, `409 ORDER_ALREADY_PAID` (`details.order_number`), `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-01, US-CHK-02, FR-CO-1..3 |
 | `GET /api/orders/{number}/status` | — | `{ number, status, payment_status, fulfillment_status }` (return page polls this; never confirms anything) | `404` (other user's order) | US-CHK-03 AC1 |
-| `POST /api/orders/{number}/abandon` | — | `200 OrderDetail` (`expired`) | `409 ORDER_ALREADY_PAID`, `409 ILLEGAL_TRANSITION` | US-CHK-04 AC2 |
+| `POST /api/orders/{number}/abandon` | — | `200 OrderDetail` (`expired`) | `404`, `409 ORDER_ALREADY_PAID` (`details.order_number`), `409 ILLEGAL_TRANSITION`, `429` | US-CHK-04 AC2 |
 | `GET /api/orders` (P1) | `?page=` | `OrderSummary[]` newest first across stores | — | US-ORD-04 |
 | `GET /api/orders/{number}` | — | `OrderDetail` | `404` | US-ORD-04 |
 | `POST /api/orders/{number}/cancel` (P1) | — | `200 OrderDetail` (`cancelled` / `refund_pending`) | `409 ORDER_NOT_CANCELLABLE` | US-ORD-03 |
@@ -54,9 +54,37 @@ The quote's `items` are cart lines as in [public.md](public.md) §Cart preview, 
 price the whole saved quantity, also when less is available, so its `subtotal_cents` can be higher
 than the cart's.
 
+Starting a checkout:
+
+- **Reuse:** the shopper's pending order for that store is returned (`200`, `reused: true`) while the
+  cart and the grand total are still the same and 5 minutes of its time are left. Otherwise its
+  payment page is closed, the order expires and a new one is made (`201`).
+- **Way back from Stripe:** `{FRONTEND_URL}/{locale}/checkout/{storeSlug}/return?order={number}`. Leaving
+  the payment page without paying adds `&canceled=1`. The locale is the request's `Accept-Language`
+  (`ar` or `en`, otherwise `en`). A reused order keeps the addresses it was made with.
+- **Time to pay:** 31 minutes, sent as `reserved_until`. Stripe's minimum is 30 minutes, measured when
+  Stripe receives the request, so exactly 30 could be refused.
+- **`ORDER_ALREADY_PAID`:** the older pending order was just paid. `details.order_number` is that order,
+  always the shopper's own.
+- **`429`:** either the limit was reached, or another request is still preparing this checkout. Both
+  send `Retry-After`, the second one always `5`; trying again then returns that request's order.
+
 `OrderSummary` = `{ number, store: { slug, name }, created_at, grand_total_cents, status,
-payment_status, fulfillment_status }`. `OrderDetail` adds `items[]` (snapshots), all totals,
-`coupon_code`, `shipping_address`, and `history[]` (`axis, from, to, actor_type, reason, at`).
+payment_status, fulfillment_status }`. `OrderDetail` adds:
+
+| Field | Content |
+|---|---|
+| `store` | Also `id` and `theme`: `{ id, slug, name, theme }` |
+| `subtotal_cents`, `discount_cents`, `shipping_cents`, `tax_cents` | With `grand_total_cents`, all the totals |
+| `coupon_code` | The code, or `null` |
+| `items[]` | `{ variant_id, product_name, product_slug, variant_label, sku, unit_price_cents, quantity, line_total_cents, image }`. Names, SKU and prices are copies made at checkout. `product_slug` and `image` (`{ urls }`, or `null` without a photo) are the product's current ones |
+| `shipping_address` | `{ recipient_name, line1, line2, city, state, postal_code, country, phone }`; a part that was not given is `null` |
+| `history[]` | `{ axis, from, to, actor_type, reason, at }`, oldest first |
+| `reserved_until` | When the time to pay ends, or `null` |
+| `checkout_url` | The payment page while the order can still be paid: `pending_payment`, with a page, and `reserved_until` in the future. Otherwise `null` |
+
+For the demo logins, `recipient_name` is hidden (`O••• K•••`), and of the rest of the address only
+`city` and `country` are sent; the other parts are `null` (data-model.md §Hidden personal data).
 
 Order lookups use the order `number` and are scoped to the authenticated user; another user's
 number returns `404`.

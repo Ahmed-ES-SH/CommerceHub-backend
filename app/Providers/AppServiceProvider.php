@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Stripe\HttpClient\CurlClient;
 use Stripe\StripeClient;
 
 class AppServiceProvider extends ServiceProvider
@@ -20,9 +21,17 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->hideApiDocsInProduction();
 
-        $this->app->singleton(StripeClient::class, fn () => new StripeClient([
-            'api_key' => config('services.stripe.secret'),
-        ]));
+        $this->app->singleton(StripeClient::class, function (): StripeClient {
+            // stripe-php has no timeout option on the client: every client shares this HTTP client.
+            CurlClient::instance()
+                ->setTimeout(config('services.stripe.timeout_seconds'))
+                ->setConnectTimeout(config('services.stripe.connect_timeout_seconds'));
+
+            return new StripeClient([
+                'api_key' => config('services.stripe.secret'),
+                'max_network_retries' => 0, // A retry would start the time limit again.
+            ]);
+        });
     }
 
     /**
@@ -63,7 +72,9 @@ class AppServiceProvider extends ServiceProvider
             RateLimiter::for($perIpLimiter, fn (Request $request) => Limit::perMinute($limits[$perIpLimiter]['per_minute'])->by($request->ip()));
         }
 
-        RateLimiter::for('checkout', fn (Request $request) => Limit::perMinute($limits['checkout']['per_minute'])->by($request->user()?->id));
+        foreach (['checkout-quote', 'checkout'] as $perUserLimiter) {
+            RateLimiter::for($perUserLimiter, fn (Request $request) => Limit::perMinute($limits[$perUserLimiter]['per_minute'])->by($request->user()?->id));
+        }
 
         RateLimiter::for('store-registration', fn (Request $request) => Limit::perHour($limits['store-registration']['per_hour'])->by($request->user()?->id));
 

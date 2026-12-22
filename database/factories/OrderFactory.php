@@ -44,7 +44,7 @@ class OrderFactory extends Factory
                 'postal_code' => fake()->postcode(),
                 'country' => 'US',
             ],
-            'reserved_until' => now()->addMinutes(30),
+            'reserved_until' => now()->addMinutes(31),
         ];
     }
 

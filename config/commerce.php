@@ -27,13 +27,9 @@ return [
     */
 
     'cart_max_quantity' => 10,
-    'checkout_session_minutes' => 30,
+    'checkout_session_minutes' => 31, // Stripe's minimum is 30, measured when it receives the request.
     'checkout_reuse_min_minutes_left' => 5,
     'checkout_lock_wait_seconds' => 10, // How long a second tab waits for the first one's payment page.
-
-    // Where Stripe sends the shopper after paying; {number} becomes the order number. The page
-    // only polls the order status: the return is never proof of payment (spec §12).
-    'checkout_return_url' => env('CHECKOUT_RETURN_URL', 'http://localhost:3000/orders/{number}/return'),
 
     /*
     |--------------------------------------------------------------------------
@@ -94,6 +90,7 @@ return [
         'cart-preview' => ['per_minute' => 60],
         'availability' => ['per_minute' => 60],
         'search' => ['per_minute' => 60],
+        'checkout-quote' => ['per_minute' => 60],
         'checkout' => ['per_minute' => 10],
         'store-registration' => ['per_hour' => 5],
         'newsletter' => ['per_minute' => 5, 'per_hour' => 20],

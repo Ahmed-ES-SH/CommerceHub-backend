@@ -52,6 +52,7 @@ class StripeGateway
             'metadata' => $orderMetadata,
             'expires_at' => $request->expiresAt->getTimestamp(),
             'success_url' => $request->successUrl,
+            'cancel_url' => $request->cancelUrl,
         ], ['idempotency_key' => $request->idempotencyKey]));
 
         return ['id' => $session->id, 'url' => $session->url];
@@ -76,7 +77,7 @@ class StripeGateway
                 throw $exception;
             }
 
-            $this->ensureSessionExpired($request->checkoutSessionId, $exception);
+            $this->ensureSessionExpired($request, $exception);
         }
     }
 
@@ -86,13 +87,13 @@ class StripeGateway
      * @throws CheckoutSessionCompleted
      * @throws PaymentProviderUnavailable
      */
-    private function ensureSessionExpired(string $checkoutSessionId, PaymentProviderUnavailable $refusal): void
+    private function ensureSessionExpired(ExpireSessionRequest $request, PaymentProviderUnavailable $refusal): void
     {
-        $session = $this->call(fn () => $this->stripe->checkout->sessions->retrieve($checkoutSessionId));
+        $session = $this->call(fn () => $this->stripe->checkout->sessions->retrieve($request->checkoutSessionId));
 
         match ($session->status) {
             Session::STATUS_EXPIRED => null,
-            Session::STATUS_COMPLETE => throw new CheckoutSessionCompleted($refusal),
+            Session::STATUS_COMPLETE => throw new CheckoutSessionCompleted($request->orderNumber, $refusal),
             default => throw $refusal,
         };
     }

@@ -12,6 +12,7 @@ final readonly class ExpireSessionRequest
     public function __construct(
         public string $idempotencyKey,
         public string $checkoutSessionId,
+        public string $orderNumber,
     ) {}
 
     public static function forOrder(Order $order): self
@@ -19,6 +20,7 @@ final readonly class ExpireSessionRequest
         return new self(
             idempotencyKey: "expire-session-{$order->id}",
             checkoutSessionId: $order->stripe_checkout_session_id,
+            orderNumber: $order->number,
         );
     }
 }

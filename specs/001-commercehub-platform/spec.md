@@ -170,7 +170,7 @@ within a minute and is the price charged at checkout.
 ### User Story 5 - Orders end cleanly and late payments are refunded (Priority: P1)
 
 Every unpaid order ends as "expired" and frees its stock and coupon: when the payment session times
-out (30 minutes), when payment fails, when the shopper abandons it, or when the store is suspended.
+out (31 minutes), when payment fails, when the shopper abandons it, or when the store is suspended.
 If a payment arrives after the order already expired, or for the wrong amount, the shopper is
 refunded automatically and the admin is alerted. Vendors move paid orders through fulfillment.
 [US-CHK-04, US-CHK-05, US-ORD-01, US-ORD-02]
@@ -533,8 +533,9 @@ export the list as the vendor; another vendor cannot see the list.
 
 - **FR-026**: Reserve, release, commit and restock MUST each happen exactly once per order and variant,
   every movement recorded; reserved stock MUST never exceed stock on hand. [FR-IN-1, NFR-DATA-1..2]
-- **FR-027**: The payment session's 30-minute expiry MUST be the primary trigger for releasing unpaid
-  stock; any local safety net MUST end the provider session first. [FR-IN-2]
+- **FR-027**: The payment session's 31-minute expiry MUST be the primary trigger for releasing unpaid
+  stock; any local safety net MUST end the provider session first. (The provider's minimum is 30
+  minutes, measured when it receives the request, so exactly 30 could be refused.) [FR-IN-2]
 - **FR-028**: Only verified payment notifications MUST change payment state; each notification MUST be
   processed at most once and its outcome recorded; live-mode events MUST be rejected. [FR-PA-1]
 - **FR-029**: Orders MUST track three separate statuses (order, payment, fulfillment) with only allowed

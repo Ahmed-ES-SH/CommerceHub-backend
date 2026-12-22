@@ -54,7 +54,8 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
-    // The site's public origin. Links in emails are built from it, never from a request header.
+    // The site's public origin. Links in emails and the way back from Stripe are built
+    // from it, never from a request header.
     'frontend_url' => env('FRONTEND_URL'),
 
     /*
