@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Cart\Models\CartMerge;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -13,3 +14,6 @@ Schedule::command('sanctum:prune-expired --hours=24')->daily();
 
 // Password reset links expire after 30 minutes (research R23).
 Schedule::command('auth:clear-resets')->daily();
+
+// The model is named because model:prune only searches app/Models, which this project does not have.
+Schedule::command('model:prune', ['--model' => [CartMerge::class]])->daily();

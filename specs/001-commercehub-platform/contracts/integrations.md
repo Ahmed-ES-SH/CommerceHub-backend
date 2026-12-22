@@ -66,5 +66,6 @@ retried 3 times, then logged; pages still refresh by the hourly fallback.
 |---|---|---|---|
 | daily 03:00 UTC | `demo:reset` | Restore demo data (research R17) | US-DEMO-03 |
 | daily | `sanctum:prune-expired --hours=24` | Remove expired tokens | US-AUTH-01 AC3 |
+| daily | `model:prune` for `CartMerge` | Remove merge ids older than 30 days | US-CART-02 |
 | every 5 min | `orders:expire-stale` (safety net) | For pending orders past `reserved_until + 5 min`: expire the Stripe session first, then release (no-op when the webhook already did) | FR-IN-2 |
 | daily | `uploads:prune-orphans` (optional) | Remove R2 objects with no DB row older than 1 day | NFR-DATA-6 |

@@ -7,7 +7,7 @@ use App\Domain\Cart\Actions\RemoveCartItem;
 use App\Domain\Cart\Actions\SetCartItemQuantity;
 use App\Domain\Cart\Queries\AccountCart;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Cart\CartLinesRequest;
+use App\Http\Requests\Cart\MergeCartRequest;
 use App\Http\Requests\Cart\SetCartItemRequest;
 use App\Http\Resources\CartGroupsResource;
 use Dedoc\Scramble\Attributes\Group;
@@ -24,9 +24,9 @@ class CartController extends Controller
         return new CartGroupsResource($accountCart->handle($request->user()));
     }
 
-    public function merge(CartLinesRequest $request, MergeGuestCart $mergeGuestCart): CartGroupsResource
+    public function merge(MergeCartRequest $request, MergeGuestCart $mergeGuestCart): CartGroupsResource
     {
-        return new CartGroupsResource($mergeGuestCart->handle($request->user(), $request->quantities()));
+        return new CartGroupsResource($mergeGuestCart->handle($request->user(), $request->quantities(), $request->mergeId()));
     }
 
     public function update(SetCartItemRequest $request, int $variantId, SetCartItemQuantity $setCartItemQuantity): CartGroupsResource

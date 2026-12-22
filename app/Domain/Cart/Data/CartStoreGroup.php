@@ -17,9 +17,20 @@ final readonly class CartStoreGroup
         public array $lines,
     ) {}
 
+    /**
+     * The whole saved quantity; checkout charges from this one.
+     */
     public function subtotalCents(): int
     {
         return array_sum(array_map(static fn (CartLine $line): int => $line->totalCents(), $this->lines));
+    }
+
+    /**
+     * Only the units the shopper could buy now, as the cart page shows it.
+     */
+    public function allowedSubtotalCents(): int
+    {
+        return array_sum(array_map(static fn (CartLine $line): int => $line->allowedTotalCents(), $this->lines));
     }
 
     public function itemCount(): int

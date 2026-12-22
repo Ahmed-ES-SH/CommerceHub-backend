@@ -35,15 +35,18 @@ exclude tax; the frontend shows "excl. tax".
   "data": {
     "stores": [
       {
-        "store": { "id": 1, "slug": "acme", "name": "Acme", "can_sell": true },
+        "store": { "id": 1, "slug": "acme", "name": "Acme", "can_sell": true, "theme": {} },
         "items": [
-          { "variant_id": 10, "product_name": "Hoodie", "variant_label": "Red / M",
-            "quantity": 2, "unit_price_cents": 2500, "available": 8, "image": { "urls": {} } }
+          { "variant_id": 10, "product_name": "Hoodie", "product_slug": "hoodie",
+            "variant_label": "Red / M", "quantity": 2, "unit_price_cents": 2500,
+            "compare_at_price_cents": 3000, "available": 8, "image": { "urls": {} } }
         ],
         "subtotal_cents": 5000
       }
     ],
-    "adjustments": [ { "variant_id": 10, "type": "quantity_reduced", "from": 12, "to": 10 } ],
+    "adjustments": [
+      { "variant_id": 11, "product_name": "Mug", "type": "removed_unavailable", "from": 1, "to": 0 }
+    ],
     "item_count": 2
   }
 }
@@ -52,6 +55,14 @@ exclude tax; the frontend shows "excl. tax".
 Unknown or archived variants appear only in `adjustments` (`removed_unavailable`); groups for
 stores that cannot sell are returned with `can_sell: false` so the cart page can show
 "store unavailable".
+
+- `compare_at_price_cents` is `null` when the variant has no compare-at price. `theme` is an object,
+  `{}` when empty, as in `StoreCard`.
+- `subtotal_cents` counts only the units the shopper could buy now: a sold-out line adds 0, and a
+  line of 5 with 3 available adds 3. `quantity` and `item_count` still count every unit in the cart.
+- `adjustments[].product_name` is the name while the product is `active`, also for an archived
+  variant of it. Otherwise it is `null` (draft or archived product, unknown variant): this endpoint
+  is public and must not reveal unpublished products.
 
 ## Newsletter (P1)
 

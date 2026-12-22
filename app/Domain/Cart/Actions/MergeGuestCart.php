@@ -8,6 +8,7 @@ use App\Domain\Cart\Data\CartLine;
 use App\Domain\Cart\Data\CartStoreGroup;
 use App\Domain\Cart\Enums\CartAdjustmentType;
 use App\Domain\Cart\Models\CartItem;
+use App\Domain\Cart\Models\CartMerge;
 use App\Domain\Cart\Queries\AccountCart;
 use App\Domain\Cart\Queries\PriceCart;
 use App\Domain\Identity\Models\User;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Adds a guest cart to the account cart at login (FR-021, spec §7.2): quantities of the same
  * variant are summed and capped, lines that cannot be bought are dropped, and each change is
- * reported as an adjustment.
+ * reported as an adjustment. A merge id makes a retry safe: the same id is merged once per user.
  */
 class MergeGuestCart
 {
@@ -30,11 +31,20 @@ class MergeGuestCart
     /**
      * @param  array<int, int>  $guestQuantities  variant id => quantity
      */
-    public function handle(User $user, array $guestQuantities): CartGroups
+    public function handle(User $user, array $guestQuantities, ?string $mergeId = null): CartGroups
     {
-        $adjustments = DB::transaction(function () use ($user, $guestQuantities): array {
+        $adjustments = DB::transaction(function () use ($user, $guestQuantities, $mergeId): array {
             // Two tabs merging at once would both read the old quantities; the user row serialises them.
             User::query()->whereKey($user->id)->lockForUpdate()->sole(['id']);
+
+            if ($mergeId !== null) {
+                if ($this->isAlreadyMerged($user, $mergeId)) {
+                    return [];
+                }
+
+                // In this transaction, so a merge that fails leaves no record and can be retried.
+                CartMerge::query()->create(['user_id' => $user->id, 'merge_id' => $mergeId]);
+            }
 
             return $this->store($user, $this->priceCart->handle(
                 $this->addAccountQuantities($user, $guestQuantities),
@@ -43,6 +53,11 @@ class MergeGuestCart
         });
 
         return $this->accountCart->handle($user)->withEarlierAdjustments($adjustments);
+    }
+
+    private function isAlreadyMerged(User $user, string $mergeId): bool
+    {
+        return CartMerge::query()->where('user_id', $user->id)->where('merge_id', $mergeId)->exists();
     }
 
     /**
@@ -97,16 +112,18 @@ class MergeGuestCart
 
     private function adjustmentFor(CartStoreGroup $group, CartLine $line): ?CartAdjustment
     {
+        $productName = $line->variant->product->publicName();
+
         if (! $group->store->canSell()) {
-            return new CartAdjustment($line->variant->id, CartAdjustmentType::RemovedStoreUnavailable, $line->quantity);
+            return new CartAdjustment($line->variant->id, $productName, CartAdjustmentType::RemovedStoreUnavailable, $line->quantity);
         }
 
         $allowedQuantity = $line->allowedQuantity();
 
         return match (true) {
             $allowedQuantity === $line->quantity => null,
-            $allowedQuantity === 0 => new CartAdjustment($line->variant->id, CartAdjustmentType::RemovedUnavailable, $line->quantity),
-            default => new CartAdjustment($line->variant->id, CartAdjustmentType::QuantityReduced, $line->quantity, $allowedQuantity),
+            $allowedQuantity === 0 => new CartAdjustment($line->variant->id, $productName, CartAdjustmentType::RemovedUnavailable, $line->quantity),
+            default => new CartAdjustment($line->variant->id, $productName, CartAdjustmentType::QuantityReduced, $line->quantity, $allowedQuantity),
         };
     }
 }

@@ -23,6 +23,7 @@ tasks.md call the same items P1 and P2.
 | `product_images` | `ProductImage` | Catalog | P0 |
 | `inventory_movements` | `InventoryMovement` | Inventory | P0 |
 | `cart_items` | `CartItem` | Cart | P0 |
+| `cart_merges` | `CartMerge` | Cart | P0 |
 | `coupons` | `Coupon` | Coupons | P1 |
 | `orders` | `Order` | Orders (created by Checkout) | P0 |
 | `order_items` | `OrderItem` | Orders | P0 |
@@ -182,6 +183,16 @@ Exactly once per `(order_id, variant_id, type)` (DB partial unique). `on_hand_af
 - **Merge rules** (App): sum duplicates, cap at availability and at 10, drop archived/unavailable
   variants and unsellable stores; report `adjustments[]` with types `quantity_reduced`,
   `removed_unavailable`, `removed_store_unavailable`.
+
+### CartMerge (Cart)
+
+A guest cart merge that was already done, so a retry does not add the quantities twice.
+
+- `user_id` (cascade on delete), `merge_id` (uuid, chosen by the browser), `created_at`;
+  `UNIQUE (user_id, merge_id)`, so ids are scoped per user.
+- **Rules** (App): looked up after the user row is locked and written in the same transaction as the
+  cart lines, so both commit or neither does. A known id changes nothing. A merge without an id
+  leaves no row. Rows older than 30 days are pruned daily.
 
 ### Coupon (Coupons)
 

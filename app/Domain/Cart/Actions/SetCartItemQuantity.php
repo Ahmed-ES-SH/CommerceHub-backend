@@ -39,7 +39,8 @@ class SetCartItemQuantity
             throw new StoreUnavailable($group->store);
         }
 
-        $allowedQuantity = $group->lines[0]->allowedQuantity();
+        $line = $group->lines[0];
+        $allowedQuantity = $line->allowedQuantity();
 
         if ($allowedQuantity === 0) {
             throw new InsufficientStock([$variantId]);
@@ -53,7 +54,7 @@ class SetCartItemQuantity
 
         $adjustments = $allowedQuantity === $quantity
             ? []
-            : [new CartAdjustment($variantId, CartAdjustmentType::QuantityReduced, $quantity, $allowedQuantity)];
+            : [new CartAdjustment($variantId, $line->variant->product->publicName(), CartAdjustmentType::QuantityReduced, $quantity, $allowedQuantity)];
 
         return $this->accountCart->handle($user)->withEarlierAdjustments($adjustments);
     }

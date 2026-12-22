@@ -61,7 +61,7 @@ describe('US1 US-CART-03 account cart', function () {
 
         $this->putJson("/api/cart/items/{$variant->id}", ['quantity' => 9])
             ->assertOk()
-            ->assertJsonPath('data.adjustments', [['variant_id' => $variant->id, 'type' => 'quantity_reduced', 'from' => 9, 'to' => 4]])
+            ->assertJsonPath('data.adjustments', [['variant_id' => $variant->id, 'product_name' => $variant->product->name, 'type' => 'quantity_reduced', 'from' => 9, 'to' => 4]])
             ->assertJsonPath('data.stores.0.items.0.quantity', 4);
     });
 
