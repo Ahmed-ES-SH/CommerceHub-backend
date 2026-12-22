@@ -18,12 +18,13 @@ There is one Stripe account and no Stripe Connect (owner decision 2026-12-09, re
    A duplicate delivery also gets `200` and changes nothing.
 
 **Handlers** (each a state-machine transition). A handler reads the order's state first; an event that
-does not fit it gets `outcome = ignored`. Expected repeats, such as an ending for an order that has already
-ended or is confirmed, are logged as info. Any other event that a handler ignores is logged as an error.
+does not fit it gets `outcome = ignored`. Expected ones are logged as info: repeats, such as an ending for an
+order that has already ended or is confirmed, and a completed session that is not paid. Any other event that a
+handler ignores is logged as an error.
 
 | Event | Effect | IDs |
 |---|---|---|
-| `checkout.session.completed` (`payment_status = paid`) | Locked order: `pending_payment` with the right amount → commit stock, `confirmed/paid`, clear cart rows, history, `sale_credit` ledger entry; `pending_payment` with amount ≠ `grand_total_cents` → `AMOUNT_MISMATCH` path; `expired` with payment `unpaid` or `failed` → `ORDER_NOT_PAYABLE` path; any other state (already confirmed, or its refund has started) → ignored, never refunded | US-CHK-03, US-CHK-05, FR-010 |
+| `checkout.session.completed` (`payment_status = paid`) | Locked order: `pending_payment` with the right amount → commit stock, `confirmed/paid`, clear cart rows, history, `sale_credit` ledger entry; `pending_payment` with amount ≠ `grand_total_cents`, or not in USD → `AMOUNT_MISMATCH` path; `expired` with payment `unpaid` or `failed` → `ORDER_NOT_PAYABLE` path; any other state (already confirmed, or its refund has started) → ignored, never refunded | US-CHK-03, US-CHK-05, FR-010 |
 | `checkout.session.completed` (any other `payment_status`) | Ignored: no money has arrived | US-CHK-03 |
 | `checkout.session.async_payment_succeeded` | Same as completed (defensive) | §12.2 |
 | `checkout.session.async_payment_failed` | Release, `expired/failed`, `ASYNC_PAYMENT_FAILED` | US-CHK-04 |
@@ -41,8 +42,9 @@ ended or is confirmed, are logged as info. Any other event that a handler ignore
 Order lookup: Checkout Session `metadata.order_id` (set at creation) and
 `client_reference_id = order number`; refunds by `metadata.order_id`, then by payment intent.
 
-- A Checkout Session event of another session than the order's own `stripe_checkout_session_id` is
-  ignored. If that session was paid, it also raises a `webhook_processing_failed` alert with the order.
+- A Checkout Session event of another session than the order's own `stripe_checkout_session_id` (also when
+  the order has none saved), or of no known order, is ignored. If that session was paid, it also raises a
+  `webhook_processing_failed` alert, with the order when it is known.
 - A refund made by hand in Stripe counts only when the order is in `refund_pending` and the refund is for
   the full total. Any other one is ignored and logged as an error.
 

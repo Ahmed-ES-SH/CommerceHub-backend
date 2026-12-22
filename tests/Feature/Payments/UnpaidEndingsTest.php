@@ -19,35 +19,6 @@ use Illuminate\Support\Facades\Log;
  * the signed webhook, so these tests also cover how an event finds its order and session.
  */
 
-/**
- * @param  array<string, mixed>  $sessionChanges  overrides of the Checkout Session in the payload
- */
-function deliverSessionEvent(Order $order, string $type, string $eventId = 'evt_1', array $sessionChanges = []): PaymentEvent
-{
-    config(['services.stripe.webhook_secret' => 'whsec_platform']);
-    $payload = json_encode([
-        'id' => $eventId,
-        'object' => 'event',
-        'type' => $type,
-        'created' => now()->timestamp,
-        'livemode' => false,
-        'data' => ['object' => [
-            'id' => $order->stripe_checkout_session_id,
-            'object' => 'checkout.session',
-            'payment_status' => 'unpaid',
-            'metadata' => ['order_id' => (string) $order->id],
-            ...$sessionChanges,
-        ]],
-    ]);
-
-    test()->call('POST', '/api/webhooks/stripe', server: [
-        'HTTP_STRIPE_SIGNATURE' => stripeSignature($payload, 'whsec_platform'),
-        'CONTENT_TYPE' => 'application/json',
-    ], content: $payload)->assertOk();
-
-    return PaymentEvent::query()->where('stripe_event_id', $eventId)->sole();
-}
-
 dataset('unpaid endings', ['checkout.session.expired', 'checkout.session.async_payment_failed']);
 
 describe('US5 AC1 FR-030 unpaid endings', function () {

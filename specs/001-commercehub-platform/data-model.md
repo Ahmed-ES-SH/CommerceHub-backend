@@ -226,7 +226,7 @@ A guest cart merge that was already done, so a retry does not add the quantities
 | `null` | `pending_payment` | customer | — |
 | `pending_payment` | `confirmed` | stripe | — |
 | `pending_payment` | `expired` | stripe / system / customer | `SESSION_EXPIRED`, `ASYNC_PAYMENT_FAILED`, `CUSTOMER_ABANDONED`, `STORE_SUSPENDED` |
-| `pending_payment` | `cancelled` | system | `AMOUNT_MISMATCH` only |
+| `pending_payment` | `cancelled` | stripe | `AMOUNT_MISMATCH` only |
 | `confirmed` | `cancelled` | customer / vendor / admin | `CUSTOMER_CANCELLED`, `VENDOR_CANCELLED`, `ADMIN_CANCELLED` |
 
 `expired` and `cancelled` are terminal. Mirrors the DB trigger exactly (unit-tested matrix).

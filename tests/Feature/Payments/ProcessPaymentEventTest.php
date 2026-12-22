@@ -113,7 +113,7 @@ describe('NFR-OPS-1 ProcessPaymentEvent', function () {
             ->outcome->toBe(PaymentEventOutcome::Ignored)
             ->error->toBe('Order is no longer pending payment.')
             ->and(Order::query()->find($paymentEvent->order_id)->stripe_charge_id)->toBeNull();
-        Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context) => $context['payment_event_id'] === $paymentEvent->id);
+        Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => str_starts_with($message, 'Ignored') && $context['payment_event_id'] === $paymentEvent->id)->once();
     });
 
     it('ignores an illegal order transition rejected by orders_status_transition_guard', function () {
@@ -128,7 +128,7 @@ describe('NFR-OPS-1 ProcessPaymentEvent', function () {
         expect($paymentEvent->fresh())
             ->outcome->toBe(PaymentEventOutcome::Ignored)
             ->error->toContain('illegal order status transition confirmed -> expired');
-        Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context) => $context['payment_event_id'] === $paymentEvent->id);
+        Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => str_starts_with($message, 'Ignored') && $context['payment_event_id'] === $paymentEvent->id)->once();
     });
 
     it('rethrows an unexpected error so the queue retries it', function () {

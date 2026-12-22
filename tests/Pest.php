@@ -8,6 +8,7 @@ use App\Domain\Inventory\Actions\ReserveStock;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderItem;
+use App\Domain\Payments\Models\PaymentEvent;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
@@ -162,4 +163,55 @@ function reservedOrder(array $attributes = []): Order
     app(ReserveStock::class)->handle($order, OrderActorType::Customer, $order->user_id);
 
     return $order->refresh();
+}
+
+/**
+ * Delivers a Checkout Session event of the order's own session through the signed webhook.
+ *
+ * @param  array<string, mixed>  $sessionChanges  overrides of the Checkout Session in the payload
+ */
+function deliverSessionEvent(Order $order, string $type, string $eventId = 'evt_1', array $sessionChanges = []): PaymentEvent
+{
+    config(['services.stripe.webhook_secret' => 'whsec_platform']);
+    $payload = json_encode([
+        'id' => $eventId,
+        'object' => 'event',
+        'type' => $type,
+        'created' => now()->timestamp,
+        'livemode' => false,
+        'data' => ['object' => [
+            'id' => $order->stripe_checkout_session_id,
+            'object' => 'checkout.session',
+            'payment_status' => 'unpaid',
+            'metadata' => ['order_id' => (string) $order->id],
+            ...$sessionChanges,
+        ]],
+    ]);
+
+    test()->call('POST', '/api/webhooks/stripe', server: [
+        'HTTP_STRIPE_SIGNATURE' => stripeSignature($payload, 'whsec_platform'),
+        'CONTENT_TYPE' => 'application/json',
+    ], content: $payload)->assertOk();
+
+    return PaymentEvent::query()->where('stripe_event_id', $eventId)->sole();
+}
+
+/**
+ * The same for a session that Stripe reports as paid, by default with the total of reservedOrder().
+ *
+ * @param  array<string, mixed>  $sessionChanges
+ */
+function deliverPaidSession(
+    Order $order,
+    string $eventId = 'evt_paid_1',
+    array $sessionChanges = [],
+    string $type = 'checkout.session.completed',
+): PaymentEvent {
+    return deliverSessionEvent($order, $type, $eventId, [
+        'amount_total' => 12900,
+        'currency' => 'usd',
+        'payment_status' => 'paid',
+        'payment_intent' => 'pi_test_1',
+        ...$sessionChanges,
+    ]);
 }

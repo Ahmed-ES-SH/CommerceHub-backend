@@ -12,7 +12,8 @@ use RuntimeException;
 class PaymentEventNotApplicable extends RuntimeException
 {
     /**
-     * @param  bool  $isExpected  true for a normal repeat, which is logged as info instead of an error
+     * @param  bool  $isExpected  true when nobody has to act, as for a normal repeat: logged as info instead of an
+     *                            error, and never alerted
      */
     public function __construct(string $message, public readonly bool $isExpected = false)
     {

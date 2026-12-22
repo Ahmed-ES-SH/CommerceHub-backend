@@ -4,19 +4,23 @@ namespace App\Domain\Orders\Actions;
 
 use App\Domain\Orders\Data\OrderTransition;
 use App\Domain\Orders\Enums\FulfillmentStatus;
+use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\OrderStatusAxis;
+use App\Domain\Orders\Enums\OrderStatusReason;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderStatusChange;
+use App\Domain\Payments\Models\PaymentEvent;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
+use Closure;
 use Illuminate\Support\Facades\DB;
 
 /**
  * The only way an order's status axes change (FR-029, research R8). Locks the order, checks each
  * requested change against its state machine, sets the timestamps schema v5 needs, and writes one
- * `order_status_history` row per axis that changed, all in one transaction. An axis already at
+ * `order_status_history` row per step, all in one transaction. An axis already at
  * the requested value is left alone.
  */
 class TransitionOrder
@@ -41,9 +45,35 @@ class TransitionOrder
      */
     public function handle(Order $order, OrderTransition $transition): Order
     {
-        DB::transaction(function () use ($order, $transition) {
+        return $this->applyUnderLock($order, $transition, fn (Order $locked): array => $this->changesFor($locked, $transition));
+    }
+
+    /**
+     * Records a payment that cannot be accepted and starts its refund (US-CHK-05). A pending order with
+     * a wrong amount is cancelled; an expired order stays expired. Both payment steps are saved in one
+     * update, because the database refuses these orders as `paid` even for a moment.
+     *
+     * @param  OrderStatusReason  $reason  AmountMismatch for a pending order, OrderNotPayable for an expired one
+     *
+     * @throws ApiException ILLEGAL_TRANSITION for any other order or reason
+     */
+    public function refundUnacceptedPayment(Order $order, OrderStatusReason $reason, PaymentEvent $paymentEvent): Order
+    {
+        $transition = new OrderTransition(actorType: OrderActorType::Stripe, reason: $reason, paymentEvent: $paymentEvent);
+
+        return $this->applyUnderLock($order, $transition, fn (Order $locked): array => $this->unacceptedPaymentChanges($locked, $reason));
+    }
+
+    /**
+     * @param  Closure(Order): list<array{OrderStatusAxis, OrderStatus|PaymentStatus|FulfillmentStatus, OrderStatus|PaymentStatus|FulfillmentStatus}>  $changesFor
+     *
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    private function applyUnderLock(Order $order, OrderTransition $transition, Closure $changesFor): Order
+    {
+        DB::transaction(function () use ($order, $transition, $changesFor) {
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
-            $changes = $this->changesFor($locked, $transition);
+            $changes = $changesFor($locked);
 
             if ($changes === []) {
                 return;
@@ -67,6 +97,26 @@ class TransitionOrder
             $this->change($order, OrderStatusAxis::Status, $order->status, $transition->status),
             $this->change($order, OrderStatusAxis::PaymentStatus, $order->payment_status, $transition->paymentStatus),
             $this->change($order, OrderStatusAxis::FulfillmentStatus, $order->fulfillment_status, $transition->fulfillmentStatus),
+        ]));
+    }
+
+    /**
+     * @return list<array{OrderStatusAxis, OrderStatus|PaymentStatus|FulfillmentStatus, OrderStatus|PaymentStatus|FulfillmentStatus}>
+     *
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    private function unacceptedPaymentChanges(Order $order, OrderStatusReason $reason): array
+    {
+        $endStatus = match ([$order->status, $reason]) {
+            [OrderStatus::PendingPayment, OrderStatusReason::AmountMismatch] => OrderStatus::Cancelled,
+            [OrderStatus::Expired, OrderStatusReason::OrderNotPayable] => OrderStatus::Expired,
+            default => throw $this->illegal($order, "a payment for a {$order->status->value} order cannot be refunded as {$reason->value}"),
+        };
+
+        return array_values(array_filter([
+            $this->change($order, OrderStatusAxis::Status, $order->status, $endStatus),
+            $this->change($order, OrderStatusAxis::PaymentStatus, $order->payment_status, PaymentStatus::Paid),
+            $this->change($order, OrderStatusAxis::PaymentStatus, PaymentStatus::Paid, PaymentStatus::RefundPending),
         ]));
     }
 

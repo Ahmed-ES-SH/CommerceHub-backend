@@ -21,7 +21,8 @@ use Throwable;
 /**
  * Applies a stored Stripe event through the handler registered for its type (research R7/R8).
  * A state mismatch is recorded as `ignored` and never retried; any other error is retried, and
- * once the tries run out the event is `failed` with a `webhook_processing_failed` alert (NFR-OPS-1).
+ * once the tries run out the event is `failed` (NFR-OPS-1). A failed event, and a payment that was
+ * ignored although no repeat explains it, raise a `webhook_processing_failed` alert.
  */
 #[Tries(5)]
 #[Backoff(10, 30, 60, 120)]
@@ -96,12 +97,7 @@ class ProcessPaymentEvent implements ShouldQueue
 
         $this->paymentEvent->forceFill(['outcome' => PaymentEventOutcome::Failed, 'error' => $error])->save();
 
-        app(RaiseAdminAlert::class)->handle(
-            AdminAlertType::WebhookProcessingFailed,
-            "Stripe event {$this->paymentEvent->stripe_event_id} ({$this->paymentEvent->type}) failed: {$error}",
-            order: $this->paymentEvent->order,
-            paymentEvent: $this->paymentEvent,
-        );
+        $this->raiseAlert("failed: {$error}");
     }
 
     private function hasOutcomeUnderLock(): bool
@@ -116,6 +112,10 @@ class ProcessPaymentEvent implements ShouldQueue
         return $handlerClass === null ? null : app($handlerClass);
     }
 
+    /**
+     * Runs after the handler's rollback, which would also have dropped an alert raised inside it. The
+     * alert comes before the outcome, so a crash in between repeats it instead of losing it.
+     */
     private function ignore(Throwable $exception): void
     {
         $error = SecretRedactor::redact($exception->getMessage());
@@ -129,7 +129,21 @@ class ProcessPaymentEvent implements ShouldQueue
             'error' => $error,
         ]);
 
+        if (! $isExpected && $this->paymentEvent->reportsPayment()) {
+            $this->raiseAlert("reports a payment that was not applied to an order: {$error}");
+        }
+
         $this->recordOutcome(PaymentEventOutcome::Ignored, $error);
+    }
+
+    private function raiseAlert(string $problem): void
+    {
+        app(RaiseAdminAlert::class)->handle(
+            AdminAlertType::WebhookProcessingFailed,
+            "Stripe event {$this->paymentEvent->stripe_event_id} ({$this->paymentEvent->type}) {$problem}",
+            order: $this->paymentEvent->order,
+            paymentEvent: $this->paymentEvent,
+        );
     }
 
     private function recordOutcome(PaymentEventOutcome $outcome, ?string $error = null): void

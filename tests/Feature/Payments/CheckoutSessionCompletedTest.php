@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\Alerts\Enums\AdminAlertType;
+use App\Domain\Alerts\Models\AdminAlert;
 use App\Domain\Cart\Models\CartItem;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
@@ -15,6 +17,7 @@ use App\Domain\Orders\Models\OrderStatusChange;
 use App\Domain\Payments\Enums\PaymentEventOutcome;
 use App\Domain\Payments\Jobs\ProcessPaymentEvent;
 use App\Domain\Payments\Models\PaymentEvent;
+use Illuminate\Support\Facades\Log;
 
 /*
  * The payment confirmation (FR-025, FR-028, FR-010): only a verified event confirms an order, and
@@ -86,30 +89,10 @@ describe('US1 AC7 FR-025 payment confirmed', function () {
     });
 
     it('SC-004 changes nothing when Stripe delivers the event again', function () {
-        config(['services.stripe.webhook_secret' => 'whsec_platform']);
         $order = reservedOrder();
-        $payload = json_encode([
-            'id' => 'evt_paid_1',
-            'object' => 'event',
-            'type' => 'checkout.session.completed',
-            'created' => now()->timestamp,
-            'livemode' => false,
-            'data' => ['object' => [
-                'id' => 'cs_test_1',
-                'object' => 'checkout.session',
-                'amount_total' => 12900,
-                'payment_status' => 'paid',
-                'payment_intent' => 'pi_test_1',
-                'metadata' => ['order_id' => (string) $order->id],
-            ]],
-        ]);
-        $deliver = fn () => $this->call('POST', '/api/webhooks/stripe', server: [
-            'HTTP_STRIPE_SIGNATURE' => stripeSignature($payload, 'whsec_platform'),
-            'CONTENT_TYPE' => 'application/json',
-        ], content: $payload);
 
-        $deliver()->assertOk();
-        $deliver()->assertOk();
+        deliverPaidSession($order);
+        deliverPaidSession($order);
 
         expect($order->fresh()->status)->toBe(OrderStatus::Confirmed)
             ->and(PaymentEvent::query()->sole()->outcome)->toBe(PaymentEventOutcome::Processed)
@@ -129,30 +112,97 @@ describe('US1 AC7 FR-025 payment confirmed', function () {
             ->and(OrderStatusChange::query()->count())->toBe(2)
             ->and(VendorLedgerEntry::query()->count())->toBe(1);
     });
+
+    it('never refunds an order whose payment was already handled, whatever amount a second event names', function (
+        OrderStatus $status,
+        PaymentStatus $paymentStatus,
+        int $amountCents,
+    ) {
+        $order = Order::factory()->create([
+            'status' => $status,
+            'payment_status' => $paymentStatus,
+            'paid_at' => now(),
+            'refunded_at' => $paymentStatus === PaymentStatus::Refunded ? now() : null,
+            'stripe_checkout_session_id' => 'cs_own',
+            'stripe_payment_intent_id' => 'pi_first',
+        ]);
+        $handled = $order->fresh()->getAttributes();
+        Log::spy();
+
+        $event = deliverPaidSession($order, sessionChanges: ['amount_total' => $amountCents]);
+
+        expect($event->outcome)->toBe(PaymentEventOutcome::Ignored)
+            ->and($order->fresh()->getAttributes())->toBe($handled)
+            ->and(OrderStatusChange::query()->count())->toBe(0)
+            ->and(AdminAlert::query()->count())->toBe(0);
+        Log::shouldHaveReceived('info')->once()->withArgs(fn (string $message, array $context): bool => $context['payment_event_id'] === $event->id);
+        Log::shouldNotHaveReceived('error');
+    })->with([
+        'confirmed' => [OrderStatus::Confirmed, PaymentStatus::Paid],
+        'expired, refund pending' => [OrderStatus::Expired, PaymentStatus::RefundPending],
+        'cancelled, refund pending' => [OrderStatus::Cancelled, PaymentStatus::RefundPending],
+        'refunded' => [OrderStatus::Expired, PaymentStatus::Refunded],
+        'refund failed' => [OrderStatus::Expired, PaymentStatus::RefundFailed],
+    ])->with(['the right amount' => [12900], 'a wrong amount' => [12901]]);
 });
 
-describe('US1 FR-028 payment not accepted', function () {
-    it('leaves the order pending', function (array $sessionChanges) {
-        $order = reservedOrder();
-        $event = completedEventFor($order, $sessionChanges);
+describe('US1 FR-028 no money arrived', function () {
+    it('changes nothing for a session that is not paid', function (OrderStatus $status) {
+        $order = reservedOrder(['status' => $status]);
+        $before = $order->getAttributes();
+        Log::spy();
 
-        ProcessPaymentEvent::dispatchSync($event);
+        $event = deliverPaidSession($order, sessionChanges: ['payment_status' => 'unpaid']);
 
-        expect($event->fresh()->outcome)->toBe(PaymentEventOutcome::Ignored)
-            ->and($order->fresh()->status)->toBe(OrderStatus::PendingPayment)
+        expect($event->outcome)->toBe(PaymentEventOutcome::Ignored)
+            ->and($order->fresh()->getAttributes())->toBe($before)
             ->and(ProductVariant::query()->find($order->items()->value('variant_id')))->on_hand->toBe(5)->reserved->toBe(2)
-            ->and(VendorLedgerEntry::query()->count())->toBe(0)
-            ->and(CartItem::query()->count())->toBe(1);
-    })->with([
-        'session completed but not paid yet' => [['payment_status' => 'unpaid']],
-        'amount differs from the order total' => [['amount_total' => 12899]],
-    ]);
+            ->and(CartItem::query()->count())->toBe(1)
+            ->and(AdminAlert::query()->count())->toBe(0);
+        Log::shouldHaveReceived('info')->once()->withArgs(fn (string $message, array $context): bool => $context['payment_event_id'] === $event->id);
+        Log::shouldNotHaveReceived('error');
+    })->with(['pending order' => [OrderStatus::PendingPayment], 'expired order' => [OrderStatus::Expired]]);
+});
 
-    it('ignores an event that names no known order', function () {
-        $event = PaymentEvent::factory()->checkoutCompleted(Order::factory()->make(['number' => 'CH-000000']))->create(['order_id' => null, 'store_id' => null]);
+describe('US5 a payment that matches no order', function () {
+    it('changes nothing and raises one alert with the order when the session is not the order\'s own', function (?string $ownSessionId) {
+        $order = reservedOrder(['stripe_checkout_session_id' => $ownSessionId]);
+        $before = $order->getAttributes();
 
-        ProcessPaymentEvent::dispatchSync($event);
+        deliverPaidSession($order, sessionChanges: ['id' => 'cs_other']);
+        $event = deliverPaidSession($order, sessionChanges: ['id' => 'cs_other']);
 
-        expect($event->fresh()->outcome)->toBe(PaymentEventOutcome::Ignored);
+        expect($event->outcome)->toBe(PaymentEventOutcome::Ignored)
+            ->and($order->fresh()->getAttributes())->toBe($before)
+            ->and(OrderStatusChange::query()->count())->toBe(0);
+        expect(AdminAlert::query()->sole())
+            ->type->toBe(AdminAlertType::WebhookProcessingFailed)
+            ->order_id->toBe($order->id)
+            ->payment_event_id->toBe($event->id);
+    })->with(['another session' => ['cs_own'], 'no session saved for the order' => [null]]);
+
+    it('raises one alert without an order when the order is unknown', function () {
+        $order = reservedOrder();
+
+        deliverPaidSession($order, sessionChanges: ['metadata' => []]);
+        $event = deliverPaidSession($order, sessionChanges: ['metadata' => []]);
+
+        expect($event->outcome)->toBe(PaymentEventOutcome::Ignored)
+            ->and($order->fresh()->status)->toBe(OrderStatus::PendingPayment);
+        expect(AdminAlert::query()->sole())
+            ->type->toBe(AdminAlertType::WebhookProcessingFailed)
+            ->order_id->toBeNull()
+            ->payment_event_id->toBe($event->id);
+    });
+
+    it('logs an error but raises no alert when the other session is not paid', function () {
+        $order = reservedOrder();
+        Log::spy();
+
+        $event = deliverPaidSession($order, sessionChanges: ['id' => 'cs_other', 'payment_status' => 'unpaid']);
+
+        expect($event->outcome)->toBe(PaymentEventOutcome::Ignored)
+            ->and(AdminAlert::query()->count())->toBe(0);
+        Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context['payment_event_id'] === $event->id);
     });
 });
