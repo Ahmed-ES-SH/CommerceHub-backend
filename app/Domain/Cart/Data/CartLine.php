@@ -21,6 +21,11 @@ final readonly class CartLine
         return $this->variant->price_cents * $this->quantity;
     }
 
+    public function allowedTotalCents(): int
+    {
+        return $this->variant->price_cents * $this->allowedQuantity();
+    }
+
     /**
      * The quantity the shopper may keep: at most what is available and the per-variant maximum.
      */

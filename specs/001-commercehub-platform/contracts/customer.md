@@ -28,9 +28,14 @@ the API has no redirect parameter.
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
 | `GET /api/cart` | — | `CartGroups` (see [public.md](public.md)) | — | US-CART-03 |
-| `POST /api/cart/merge` | `{ items: [{ variant_id, quantity }] }` (guest `localStorage`) | `CartGroups` with `adjustments` | `422` | US-CART-02 |
+| `POST /api/cart/merge` | `{ items: [{ variant_id, quantity }], merge_id? (UUID) }` (guest `localStorage`) | `CartGroups` with `adjustments` | `422` | US-CART-02 |
 | `PUT /api/cart/items/{variantId}` | `{ quantity }` (1–10; capped at availability) | `CartGroups` | `404`, `422` | US-CART-03 |
 | `DELETE /api/cart/items/{variantId}` | — | `CartGroups` | — | US-CART-03 |
+
+`merge_id` makes a merge safe to retry when its answer was lost. Ids belong to one user and are kept
+for 30 days. A repeated id changes nothing and answers `200` with the current cart; the adjustments
+of the first merge are not repeated. Without a `merge_id`, every request adds its quantities.
+Only this endpoint reads `merge_id`; the guest preview ignores it.
 
 ## Checkout and orders
 
@@ -43,6 +48,11 @@ the API has no redirect parameter.
 | `GET /api/orders` (P1) | `?page=` | `OrderSummary[]` newest first across stores | — | US-ORD-04 |
 | `GET /api/orders/{number}` | — | `OrderDetail` | `404` | US-ORD-04 |
 | `POST /api/orders/{number}/cancel` (P1) | — | `200 OrderDetail` (`cancelled` / `refund_pending`) | `409 ORDER_NOT_CANCELLABLE` | US-ORD-03 |
+
+The quote's `items` are cart lines as in [public.md](public.md) §Cart preview, with `product_slug` and
+`compare_at_price_cents`; its `store` is `{ id, slug, name, can_sell }`, without `theme`. Its totals
+price the whole saved quantity, also when less is available, so its `subtotal_cents` can be higher
+than the cart's.
 
 `OrderSummary` = `{ number, store: { slug, name }, created_at, grand_total_cents, status,
 payment_status, fulfillment_status }`. `OrderDetail` adds `items[]` (snapshots), all totals,

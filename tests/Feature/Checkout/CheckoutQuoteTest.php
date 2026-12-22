@@ -16,7 +16,7 @@ describe('US1 AC3 FR-022 checkout quote', function () {
     it('computes the totals of that store\'s cart, ignoring prices in the request', function () {
         $shopper = User::factory()->create();
         $store = Store::factory()->sellable()->create();
-        $variant = ProductVariant::factory()->for(Product::factory()->for($store)->active())->withStock(10)->create(['price_cents' => 14000]);
+        $variant = ProductVariant::factory()->for(Product::factory()->for($store)->active())->withStock(10)->create(['price_cents' => 14000, 'compare_at_price_cents' => 16000]);
         CartItem::factory()->for($shopper)->create(['variant_id' => $variant->id, 'quantity' => 2]);
         $otherStoreVariant = ProductVariant::factory()->for(Product::factory()->for(Store::factory()->sellable())->active())->withStock(10)->create();
         CartItem::factory()->for($shopper)->create(['variant_id' => $otherStoreVariant->id]);
@@ -24,10 +24,12 @@ describe('US1 AC3 FR-022 checkout quote', function () {
 
         $this->getJson("/api/checkout/{$store->slug}/quote?subtotal_cents=1&grand_total_cents=1")
             ->assertOk()
-            ->assertJsonPath('data.store.slug', $store->slug)
+            ->assertJsonPath('data.store', ['id' => $store->id, 'slug' => $store->slug, 'name' => $store->name, 'can_sell' => true])
             ->assertJsonCount(1, 'data.items')
             ->assertJsonPath('data.items.0.variant_id', $variant->id)
             ->assertJsonPath('data.items.0.unit_price_cents', 14000)
+            ->assertJsonPath('data.items.0.product_slug', $variant->product->slug)
+            ->assertJsonPath('data.items.0.compare_at_price_cents', 16000)
             ->assertJsonPath('data.totals', [
                 'subtotal_cents' => 28000,
                 'discount_cents' => 0,
@@ -35,6 +37,17 @@ describe('US1 AC3 FR-022 checkout quote', function () {
                 'tax_cents' => 3920,
                 'grand_total_cents' => 33420,
             ]);
+    });
+
+    it('prices the whole saved quantity, unlike the cart, when less is available', function () {
+        $shopper = User::factory()->create();
+        $store = Store::factory()->sellable()->create();
+        $variant = ProductVariant::factory()->for(Product::factory()->for($store)->active())->withStock(3)->create(['price_cents' => 1000]);
+        CartItem::factory()->for($shopper)->create(['variant_id' => $variant->id, 'quantity' => 5]);
+        Sanctum::actingAs($shopper);
+
+        $this->getJson('/api/cart')->assertOk()->assertJsonPath('data.stores.0.subtotal_cents', 3000);
+        $this->getJson("/api/checkout/{$store->slug}/quote")->assertOk()->assertJsonPath('data.totals.subtotal_cents', 5000);
     });
 
     it('returns 422 CART_EMPTY when nothing from that store can be bought', function (Closure $fillCart) {

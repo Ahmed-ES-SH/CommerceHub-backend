@@ -44,6 +44,14 @@ class Product extends Model
     }
 
     /**
+     * The name when anyone may see it, null while the product is not active.
+     */
+    public function publicName(): ?string
+    {
+        return $this->status === ProductStatus::Active ? $this->name : null;
+    }
+
+    /**
      * Products visible in public listings.
      *
      * @param  Builder<self>  $query

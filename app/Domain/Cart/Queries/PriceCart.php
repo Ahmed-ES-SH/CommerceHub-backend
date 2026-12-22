@@ -33,7 +33,7 @@ class PriceCart
             $variant = $variants->get($variantId);
 
             if ($variant === null || ! $variant->isListed()) {
-                $adjustments[] = new CartAdjustment($variantId, CartAdjustmentType::RemovedUnavailable, $quantity);
+                $adjustments[] = new CartAdjustment($variantId, $variant?->product->publicName(), CartAdjustmentType::RemovedUnavailable, $quantity);
 
                 continue;
             }

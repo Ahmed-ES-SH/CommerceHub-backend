@@ -10,7 +10,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 class CartLineResource extends JsonResource
 {
     /**
-     * @return array{variant_id: int, product_name: string, variant_label: string, quantity: int, unit_price_cents: int, available: int, image: array{urls: object}|null}
+     * @return array{variant_id: int, product_name: string, product_slug: string, variant_label: string, quantity: int, unit_price_cents: int, compare_at_price_cents: ?int, available: int, image: array{urls: object}|null}
      */
     public function toArray(Request $request): array
     {
@@ -20,9 +20,11 @@ class CartLineResource extends JsonResource
         return [
             'variant_id' => $variant->id,
             'product_name' => $variant->product->name,
+            'product_slug' => $variant->product->slug,
             'variant_label' => $variant->label(),
             'quantity' => $this->resource->quantity,
             'unit_price_cents' => $variant->price_cents,
+            'compare_at_price_cents' => $variant->compare_at_price_cents,
             'available' => $this->resource->available,
             'image' => $image === null ? null : [
                 'urls' => ProductImageResource::make($image)->resolve($request)['urls'],
