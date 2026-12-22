@@ -16,7 +16,9 @@ class StorefrontController extends Controller
 {
     public function show(string $slug, FindPublicStore $findPublicStore): StorefrontResource
     {
-        return new StorefrontResource($findPublicStore->handle($slug)->load('page'));
+        $store = $findPublicStore->handle($slug)->loadPublicProductCount();
+
+        return new StorefrontResource($store->load('page'));
     }
 
     public function products(StoreProductsRequest $request, string $slug, FindPublicStore $findPublicStore, StoreProducts $storeProducts): AnonymousResourceCollection

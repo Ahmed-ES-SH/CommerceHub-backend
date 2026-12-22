@@ -74,6 +74,25 @@ class Store extends Model
     }
 
     /**
+     * Counts the store's publicly listed products on each store card.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function withPublicProductCount(Builder $query): void
+    {
+        $query->withCount(['products' => fn (Builder $products) => $products->publiclyListed()]);
+    }
+
+    /**
+     * Adds the publicly listed product count to an already-loaded store.
+     */
+    public function loadPublicProductCount(): static
+    {
+        return $this->loadCount(['products' => fn (Builder $products) => $products->publiclyListed()]);
+    }
+
+    /**
      * A suspended store may only update fulfillment (FR-008, `EnsureStoreWritable`).
      */
     public function isWritable(): bool

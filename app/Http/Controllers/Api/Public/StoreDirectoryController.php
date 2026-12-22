@@ -13,6 +13,10 @@ class StoreDirectoryController extends Controller
 {
     public function __invoke(): AnonymousResourceCollection
     {
-        return StoreCardResource::collection(Store::query()->sellable()->orderBy('name')->orderBy('id')->paginate(24));
+        $stores = Store::query()->sellable()
+            ->withPublicProductCount()
+            ->orderBy('name')->orderBy('id')->paginate(24);
+
+        return StoreCardResource::collection($stores);
     }
 }
