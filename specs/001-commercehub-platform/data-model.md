@@ -145,8 +145,14 @@ any other pair.
   (`draft`/`active`/`archived`), `featured_status` (`none`/`nominated`/`approved`/`rejected`),
   `featured_nominated_at`, `featured_at`, `featured_reviewed_by`, `archived_at`.
 - **Rules**: `archived_at` set iff archived (DB); approved featured requires `featured_at` (DB);
-  delete allowed only if no `order_items` reference any variant, otherwise archive (App; DB
-  `ON DELETE RESTRICT` on `order_items_variant_foreign` backs it).
+  delete allowed only if no `order_items` reference any variant, else `409 PRODUCT_IN_ORDERS` and
+  nothing changes (App; DB `ON DELETE RESTRICT` on `order_items_variant_foreign`
+  backs it).
+- **Archive**: a status change of the product only. Its variants keep their status, stock, SKU and
+  options. Archiving an archived product keeps its `archived_at`. It can be active again while it has
+  an active variant.
+- **Low stock and sold out** (App): derived, never stored; only for active products, from their active
+  variants (contracts/vendor.md §Product list).
 - **Limits** (App, `CatalogLimits`): ≤ 3 option names across the product's variants, ≤ 50 active
   variants, ≤ 8 images. An active product needs no image (PRD OQ-28).
 - **Category** (`Product.category_id`): must be an active level-2 category (App only; owner decision
@@ -165,14 +171,17 @@ any other pair.
   `attributes = {}` and `options_signature = ''` (DB); signature = keys sorted, lower-cased
   `key:value` joined by `|` (App builds it, DB unique per product); `compare_at > price` (DB);
   `0 ≤ reserved ≤ on_hand` (DB). `on_hand` and `reserved` are written only by Inventory actions.
+- **Archived variants keep their keys**: the unique `(product_id, options_signature)` and
+  `(store_id, sku)` also cover them. A removed option combination is brought back by making its
+  archived variant active again, not by adding a new one, and its SKU stays taken in the store.
 - **Availability** = `on_hand − reserved` for active variants of active products in sellable stores.
 
 ### ProductImage (Catalog)
 
 - Base `object_key` `products/{store_id}/{uuid}`; files `{key}_{400|800|1600}.webp`. `variant_id`
   always `NULL` in MVP (not accepted by the API). Resource exposes `urls` built from the images
-  disk URL (`R2_PUBLIC_BASE_URL` on R2, the `public` disk locally), plus `width`, `height`,
-  `alt_text`, `sort_order`.
+  disk URL (`R2_PUBLIC_BASE_URL` on R2, the `public` disk locally), plus `id`, `key`, `width`,
+  `height`, `alt_text`, `sort_order`.
 - **Sources**: vendor uploads, and for seed/demo data free Unsplash photo URLs that the seeder
   downloads and processes into the same key shape (never stored as URLs; research R11).
 
@@ -184,10 +193,17 @@ any other pair.
 | `commit` | −qty | −qty | required | payment confirmed |
 | `release` | 0 | −qty | required | order expired / `AMOUNT_MISMATCH` |
 | `restock` | +qty | 0 | required | paid order cancelled |
-| `adjustment` | ≠ 0 | 0 | null | vendor stock change (with `note`) |
+| `adjustment` | ≠ 0 | 0 | null | vendor stock change (`note` required for one variant, optional for a product's) |
 
 Exactly once per `(order_id, variant_id, type)` (DB partial unique). `on_hand_after`,
 `reserved_after` record the resulting values.
+
+A change of a product's stock (`POST /vendor/products/{id}/stock-adjustments`) is one transaction
+over its rows, locked and applied in `variant_id` order, the order checkout takes them in, without
+locking the product. The rows are locked `FOR NO KEY UPDATE`, not `FOR UPDATE`: when checkout inserts
+order lines, in cart order, it takes `KEY SHARE` locks on their variants, and `FOR UPDATE` deadlocked
+with that. Under those locks a row whose `on_hand` differs from `on_hand_seen`, or whose
+result would be below `reserved`, ends it with `409 STOCK_CHANGED` and nothing changes.
 
 ### CartItem (Cart)
 
@@ -374,11 +390,12 @@ Models and factories only; no endpoints in this plan's P0/P1 scope.
 | `checkout_session_minutes` | 31 | spec §9.4: Stripe's minimum is 30 minutes, measured when Stripe receives the request |
 | `checkout_reuse_min_minutes_left` | 5 | spec §10.3 |
 | `store_resubmit_limit` | 3 per 24 h | OQ-9 default |
+| `low_stock_max` | 5: a variant with 1 to this many available is low | plan 07; the frontend's `LOW_STOCK_MAX` |
 | `vendor_funds_hold_days` | 7 | owner decision 2026-12-09 |
 | `password_reset_minutes` | 30 (`config/auth.php` `expire`) | PRD OQ-26 |
 | `email_code_minutes` | 15, 5 tries | PRD OQ-26 |
 | `fonts` | font keys from the frontend's font registry, read from `COMMERCE_FONTS` (comma-separated); the frontend owns the list (owner decision 2026-12-09) | spec §5.2 |
 | `image.product_sizes` | 400, 800, 1600 | spec §6.1 |
 | `image.logo_sizes` | 128, 512 | OQ-6 default |
-| `image.max_kb` | 5120 products, 2048 logos | spec §6.1, OQ-6 |
+| `image.max_kb` | 4096 products, 2048 logos | plan 07 D2 (products), OQ-6 (logos) |
 | `image.disk` | `env('IMAGES_DISK', 'r2')`; `public` in local development | research R11 |

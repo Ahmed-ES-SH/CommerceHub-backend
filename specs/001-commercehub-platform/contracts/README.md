@@ -30,7 +30,10 @@ All routes are under `/api`. Five groups, each with its own middleware stack:
 - CORS allows no origin, because no browser calls the API (`config/cors.php`).
 - Requests and responses are JSON (`Accept: application/json`), except image uploads
   (`multipart/form-data`) and the subscriber CSV export (`text/csv`).
-- Vendor routes never accept a store id: the store is the authenticated user's store.
+- No vendor route chooses a store by id: the store is the authenticated user's store. Writes to the
+  store's details, logo and resubmission, and to its products, variants, photos and stock, take an
+  optional `store_id`, the store the page shows; one that isn't the seller's own store's answers
+  `409 STORE_CHANGED` and changes nothing (`store.same`, [vendor.md](vendor.md)).
 
 ## Success shape
 
@@ -38,7 +41,7 @@ All routes are under `/api`. Five groups, each with its own middleware stack:
 - Lists: `{ "data": [ ... ], "links": {...}, "meta": { "current_page", "per_page", "total", ... } }`
   (Laravel paginator; default `per_page` 20, max 100).
 - Money fields end in `_cents` (integer, USD). Timestamps are ISO-8601 UTC.
-- Images: `{ "key": "products/1/uuid", "urls": { "400": "...", "800": "...", "1600": "..." },
+- Images: `{ "id": 7, "key": "products/1/uuid", "urls": { "400": "...", "800": "...", "1600": "..." },
   "width": 1200, "height": 900, "alt_text": "..." }`.
 
 ## Error shape
@@ -69,6 +72,8 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 409 | `ILLEGAL_TRANSITION` | Store/order/fulfillment transition not allowed |
 | 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject), or a vendor change was sent for a store that is no longer the seller's (`store_id`) |
 | 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |
+| 409 | `PRODUCT_IN_ORDERS` | A product with an order, in any status, cannot be deleted; archive it instead |
+| 409 | `STOCK_CHANGED` | A product's stock change no longer matches the stock; `details.variants` holds the current numbers and nothing changed |
 | 422 | `VALIDATION_FAILED` | Form Request failure |
 | 422 | `CODE_INVALID` | Wrong email code, tries left |
 | 422 | `CODE_EXPIRED` | The email code can no longer be used; ask for a new one |
