@@ -12,6 +12,7 @@ use App\Domain\StorePages\Models\StorePage;
 use App\Domain\Stores\Enums\StoreStatus;
 use App\Support\Casts\JsonObject;
 use App\Support\ImageProcessor;
+use Carbon\CarbonInterface;
 use Database\Factories\StoreFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
@@ -23,6 +24,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /**
  * A vendor's store (data-model.md §Store). `status` is written only by ChangeStoreStatus.
@@ -98,6 +100,73 @@ class Store extends Model
     public function isWritable(): bool
     {
         return $this->status !== StoreStatus::Suspended;
+    }
+
+    /**
+     * Why the store is rejected or suspended, null in every other status. Only a suspended store
+     * needs a query, so this is cheap enough for `Me`, which every page loads.
+     */
+    public function statusReason(): ?string
+    {
+        return match ($this->status) {
+            StoreStatus::Rejected => $this->rejection_reason,
+            StoreStatus::Suspended => $this->statusChanges()
+                ->where('to_status', StoreStatus::Suspended)
+                ->latest('created_at')
+                ->latest('id')
+                ->value('reason'),
+            default => null,
+        };
+    }
+
+    /**
+     * Whether the store has ever had an order (an expired one too), a payout or a ledger entry.
+     * Such a store is never deleted.
+     */
+    public function hasHistory(): bool
+    {
+        return $this->orders()->exists() || $this->payouts()->exists() || $this->ledgerEntries()->exists();
+    }
+
+    /**
+     * The moment a rejected store may be resubmitted again, or null when it may be now (or isn't
+     * rejected). The limit is reached while the Nth most recent resend is inside the window, N being
+     * the allowed number, so a place frees up when that one is a full window old (US-STORE-03).
+     */
+    public function resubmitAvailableAt(): ?CarbonInterface
+    {
+        if ($this->status !== StoreStatus::Rejected) {
+            return null;
+        }
+
+        ['attempts' => $attempts, 'window_hours' => $windowHours] = config('commerce.store_resubmit_limit');
+
+        $blockingResend = $this->statusChanges()
+            ->where('from_status', StoreStatus::Rejected)
+            ->where('to_status', StoreStatus::Pending)
+            ->where('created_at', '>', now()->subHours($windowHours))
+            ->latest('created_at')
+            ->skip($attempts - 1)
+            ->first();
+
+        return $blockingResend?->created_at->addHours($windowHours);
+    }
+
+    /**
+     * The `theme` column after a vendor picks a color and a typeface. It replaces the stored look, so
+     * a text color made for the old color can't end up unreadable on the new one; only the shape
+     * of the bag is kept.
+     *
+     * @param  array{primary_color: string, font: string}  $picked
+     * @return array<string, mixed>
+     */
+    public function themeWith(array $picked): array
+    {
+        return [
+            'primary_color' => Str::lower($picked['primary_color']),
+            'font' => $picked['font'],
+            ...array_intersect_key($this->theme ?? [], ['bag' => null]),
+        ];
     }
 
     /**

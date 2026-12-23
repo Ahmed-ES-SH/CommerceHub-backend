@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Domain\Stores\Exceptions\NotAStoreOwner;
 use App\Domain\Stores\Models\Store;
 use Closure;
 use Illuminate\Http\Request;
@@ -20,7 +21,9 @@ class EnsureVendor
     {
         $store = $request->user()?->store;
 
-        abort_if($store === null, 403, 'Only store owners can do this.');
+        if ($store === null) {
+            throw new NotAStoreOwner;
+        }
 
         app()->instance(Store::class, $store);
 

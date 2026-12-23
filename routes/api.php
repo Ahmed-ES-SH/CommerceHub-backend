@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\Customer\OrderController;
 use App\Http\Controllers\Api\Customer\OrderStatusController;
 use App\Http\Controllers\Api\Customer\PasswordResetController;
 use App\Http\Controllers\Api\Customer\StoreController as CustomerStoreController;
+use App\Http\Controllers\Api\Customer\StoreSlugController;
 use App\Http\Controllers\Api\Public\CartPreviewController;
 use App\Http\Controllers\Api\Public\CategoryTreeController;
 use App\Http\Controllers\Api\Public\HomeController;
@@ -72,6 +73,9 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
     Route::get('me', [MeController::class, 'show'])->name('me');
     Route::patch('me', [MeController::class, 'update'])->middleware('throttle:account-credentials')->name('me.update');
     Route::post('stores', [CustomerStoreController::class, 'store'])->middleware('throttle:store-registration')->name('stores.store');
+    // Not under stores/, where the public stores/{slug} would answer it. A typed slash is let through
+    // so it gets the 422 of a badly written address, not a 404.
+    Route::get('store-slugs/{slug}', StoreSlugController::class)->where('slug', '.*')->middleware('throttle:store-slug-check')->name('store-slugs.show');
 
     Route::get('cart', [CartController::class, 'show'])->name('cart.show');
     Route::post('cart/merge', [CartController::class, 'merge'])->name('cart.merge');
@@ -90,10 +94,13 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
     // Vendor: the user's own store; mutations blocked while suspended
     Route::middleware(['vendor', 'store.writable'])->prefix('vendor')->name('vendor.')->group(function () {
         Route::get('store', [VendorStoreController::class, 'show'])->name('store.show');
-        Route::patch('store', [VendorStoreController::class, 'update'])->name('store.update');
-        Route::post('store/logo', [StoreLogoController::class, 'update'])->name('store.logo.update');
-        Route::delete('store/logo', [StoreLogoController::class, 'destroy'])->name('store.logo.destroy');
-        Route::post('store/resubmit', [VendorStoreController::class, 'resubmit'])->name('store.resubmit');
+        Route::middleware('store.same')->group(function () {
+            Route::patch('store', [VendorStoreController::class, 'update'])->name('store.update');
+            Route::post('store/logo', [StoreLogoController::class, 'update'])->name('store.logo.update');
+            Route::delete('store/logo', [StoreLogoController::class, 'destroy'])->name('store.logo.destroy');
+            Route::post('store/resubmit', [VendorStoreController::class, 'resubmit'])->name('store.resubmit');
+        });
+        Route::delete('store', [VendorStoreController::class, 'destroy'])->name('store.destroy');
         Route::get('store/history', [VendorStoreController::class, 'history'])->name('store.history');
         Route::get('balance', [BalanceController::class, 'balance'])->name('balance');
         Route::get('ledger', [BalanceController::class, 'ledger'])->name('ledger');

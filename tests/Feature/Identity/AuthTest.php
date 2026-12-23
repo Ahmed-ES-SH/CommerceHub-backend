@@ -2,6 +2,7 @@
 
 use App\Domain\Identity\Models\User;
 use App\Domain\Stores\Models\Store;
+use App\Domain\Stores\Models\StoreStatusChange;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -161,7 +162,32 @@ describe('US-AUTH-02 me', function () {
                     'status' => 'active',
                     'can_sell' => true,
                     'rejection_reason' => null,
+                    'status_reason' => null,
                 ],
             ]]);
     });
+
+    it('gives the reason of a rejected or suspended store', function (string $state, string $reason) {
+        $store = Store::factory()->{$state}()->create(['rejection_reason' => 'Add a description.']);
+        StoreStatusChange::factory()->for($store)->create([
+            'from_status' => 'active', 'to_status' => 'suspended', 'reason' => 'Orders were not shipped.',
+        ]);
+
+        $this->actingAs($store->owner)
+            ->getJson('/api/me')
+            ->assertOk()
+            ->assertJsonPath('data.store.status_reason', $reason);
+    })->with([
+        'rejected' => ['rejected', 'Add a description.'],
+        'suspended' => ['suspended', 'Orders were not shipped.'],
+    ]);
+
+    it('does not read the status history unless the store is suspended', function (string $state) {
+        $store = Store::factory()->{$state}()->create();
+        DB::enableQueryLog();
+
+        $this->actingAs($store->owner)->getJson('/api/me')->assertOk();
+
+        expect(array_column(DB::getQueryLog(), 'query'))->each->not->toContain('store_status_history');
+    })->with(['pending', 'active', 'rejected']);
 });

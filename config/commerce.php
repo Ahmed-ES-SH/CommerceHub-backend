@@ -45,6 +45,7 @@ return [
     |
     | A rejected store may be resubmitted this many times per window (OQ-9 default). Font keys
     | mirror the frontend's font registry, which owns the list (owner decision 2026-12-09).
+    | COMMERCE_FONTS replaces the list below; when it is missing or blank, the list stands.
     |
     */
 
@@ -55,8 +56,8 @@ return [
 
     'fonts' => array_values(array_filter(array_map(
         'trim',
-        explode(',', (string) env('COMMERCE_FONTS', '')),
-    ))),
+        explode(',', (string) env('COMMERCE_FONTS')),
+    ))) ?: ['zilla-slab', 'young-serif', 'big-shoulders', 'courier-prime', 'silkscreen', 'fredoka'],
 
     /*
     |--------------------------------------------------------------------------
@@ -100,6 +101,7 @@ return [
         'checkout-quote' => ['per_minute' => 60],
         'checkout' => ['per_minute' => 10],
         'store-registration' => ['per_hour' => 5],
+        'store-slug-check' => ['per_minute' => 60],
         'newsletter' => ['per_minute' => 5, 'per_hour' => 20],
         'email-code' => ['cooldown_seconds' => 30, 'per_hour' => 5, 'per_hour_per_address' => 10],
         'account-credentials' => ['per_minute' => 5, 'per_hour' => 20],

@@ -1,10 +1,12 @@
 <?php
 
 use App\Domain\Identity\Models\User;
+use App\Domain\Stores\Actions\UpdateStoreLogo;
 use App\Domain\Stores\Models\Store;
 use App\Support\ImageProcessor;
 use App\Support\Jobs\DeleteStoredObjects;
 use App\Support\Jobs\RevalidateStorefront;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -113,6 +115,16 @@ describe('US2 AC6 / FR-009 store logo', function () {
         $this->actingAs(User::findOrFail($store->owner_id))->deleteJson('/api/vendor/store/logo')->assertOk();
 
         Queue::assertNothingPushed();
+    });
+
+    it('leaves no folder behind when the store is deleted while its logo is processed', function () {
+        $store = Store::factory()->pending()->create();
+        Store::query()->whereKey($store->id)->delete();
+
+        expect(fn () => app(UpdateStoreLogo::class)->handle($store, UploadedFile::fake()->image('logo.png', 300, 200)))
+            ->toThrow(ModelNotFoundException::class);
+
+        Storage::disk('images')->assertMissing("stores/{$store->id}");
     });
 
     it('returns 403 when a suspended store tries to change its logo', function () {

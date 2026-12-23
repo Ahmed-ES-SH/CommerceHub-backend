@@ -20,6 +20,7 @@ enum ErrorCode: string
     case OrderNotCancellable = 'ORDER_NOT_CANCELLABLE';
     case IllegalTransition = 'ILLEGAL_TRANSITION';
     case StoreChanged = 'STORE_CHANGED';
+    case StoreHasHistory = 'STORE_HAS_HISTORY';
     case CategoryInUse = 'CATEGORY_IN_USE';
     case InsufficientBalance = 'INSUFFICIENT_BALANCE';
     case ValidationFailed = 'VALIDATION_FAILED';
@@ -41,7 +42,7 @@ enum ErrorCode: string
             self::Forbidden, self::BffRequired, self::DemoReadOnly, self::DemoRestricted, self::StoreNotWritable => 403,
             self::NotFound, self::StoreUnavailable => 404,
             self::OrderAlreadyPaid, self::OrderNotCancellable, self::IllegalTransition, self::StoreChanged,
-            self::CategoryInUse => 409,
+            self::CategoryInUse, self::StoreHasHistory => 409,
             self::ValidationFailed, self::CodeInvalid, self::CodeExpired, self::InsufficientStock, self::InsufficientBalance, self::CartEmpty, self::CouponInvalid,
             self::CouponAlreadyUsed, self::StoreAlreadyExists => 422,
             self::TooManyRequests, self::ResubmitLimitReached => 429,

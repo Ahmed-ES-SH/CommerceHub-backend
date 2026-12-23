@@ -4,6 +4,7 @@ use App\Domain\Stores\Models\Store;
 use App\Support\Jobs\RevalidateStorefront;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -65,6 +66,22 @@ describe('FR-016 RevalidateStorefront', function () {
         dispatch(RevalidateStorefront::forStore($store));
 
         Queue::assertPushed(RevalidateStorefront::class, 2);
+    });
+
+    it('queues an edit saved while the job is calling the frontend', function () {
+        config(['queue.default' => 'database']);
+        $store = Store::factory()->create();
+        Http::fake(['frontend.test/*' => function () use ($store) {
+            dispatch(RevalidateStorefront::forStore($store));
+
+            return Http::response();
+        }]);
+        dispatch(RevalidateStorefront::forStore($store));
+
+        Artisan::call('queue:work', ['--once' => true]);
+
+        Http::assertSentCount(1);
+        expect(DB::table('jobs')->count())->toBe(1);
     });
 
     it('is queued after commit with 3 tries', function () {

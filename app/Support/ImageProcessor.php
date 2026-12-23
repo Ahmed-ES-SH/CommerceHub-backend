@@ -41,7 +41,7 @@ class ImageProcessor
     public function storeProductImage(UploadedFile|string $image, int $storeId): StoredImage
     {
         $decoded = $this->decode($image, 'image', config('commerce.image.max_kb.product'));
-        $objectKey = 'products/'.$storeId.'/'.Str::uuid()->toString();
+        $objectKey = self::productImageDirectory($storeId).'/'.Str::uuid()->toString();
 
         foreach (config('commerce.image.product_sizes') as $width) {
             $this->put($objectKey, $width, (clone $decoded)->scaleDown(width: $width));
@@ -56,13 +56,24 @@ class ImageProcessor
     public function storeStoreLogo(UploadedFile|string $image, int $storeId): StoredImage
     {
         $decoded = $this->decode($image, 'logo', config('commerce.image.max_kb.logo'));
-        $objectKey = 'stores/'.$storeId.'/'.Str::uuid()->toString();
+        $objectKey = self::logoDirectory($storeId).'/'.Str::uuid()->toString();
 
         foreach (config('commerce.image.logo_sizes') as $box) {
             $this->put($objectKey, $box, (clone $decoded)->scaleDown(width: $box, height: $box));
         }
 
         return new StoredImage($objectKey, $decoded->width(), $decoded->height());
+    }
+
+    /**
+     * The folders that hold every file of one store on the images disk: its logos and its product
+     * images.
+     *
+     * @return array{string, string}
+     */
+    public static function storeDirectories(int $storeId): array
+    {
+        return [self::logoDirectory($storeId), self::productImageDirectory($storeId)];
     }
 
     /**
@@ -79,6 +90,16 @@ class ImageProcessor
     public static function logoPaths(string $objectKey): array
     {
         return self::pathsFor($objectKey, config('commerce.image.logo_sizes'));
+    }
+
+    private static function logoDirectory(int $storeId): string
+    {
+        return 'stores/'.$storeId;
+    }
+
+    private static function productImageDirectory(int $storeId): string
+    {
+        return 'products/'.$storeId;
     }
 
     /**
