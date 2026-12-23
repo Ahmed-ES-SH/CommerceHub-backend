@@ -4,6 +4,7 @@ use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
 use App\Domain\Inventory\Models\InventoryMovement;
+use App\Domain\Orders\Models\Order;
 use App\Domain\Stores\Models\Store;
 use Illuminate\Support\Carbon;
 
@@ -198,4 +199,82 @@ describe('US3 AC5 FR-IN-1 stock adjustments', function () {
             ->variant_id->toBe($variant->id)
             ->note->toBe('Wanted variant');
     });
+
+    it("filters the movements list by product, archived variants' rows too", function () {
+        $store = Store::factory()->active()->create();
+        $variant = variantOfStore($store, onHand: 6);
+        $archivedVariant = ProductVariant::factory()->for($variant->product)->archived()->create([
+            'attributes' => ['size' => 'S'],
+            'options_signature' => 'size:s',
+        ]);
+        createStockMovement($store, $variant, [], now()->subHours(2));
+        createStockMovement($store, $archivedVariant, [], now()->subHour());
+        createStockMovement($store, variantOfStore($store, onHand: 7), []);
+
+        $response = $this->actingAs(User::findOrFail($store->owner_id))
+            ->getJson("/api/vendor/inventory/movements?product_id={$variant->product_id}");
+
+        $response->assertOk()->assertJsonPath('meta.total', 2);
+        expect($response->json('data.*.variant_id'))->toBe([$archivedVariant->id, $variant->id]);
+    });
+
+    it("lists nothing for another store's product", function () {
+        $store = Store::factory()->active()->create();
+        $otherStore = Store::factory()->active()->create();
+        $otherVariant = variantOfStore($otherStore, onHand: 9);
+        createStockMovement($store, variantOfStore($store, onHand: 6), []);
+        createStockMovement($otherStore, $otherVariant, []);
+
+        $response = $this->actingAs(User::findOrFail($store->owner_id))
+            ->getJson("/api/vendor/inventory/movements?product_id={$otherVariant->product_id}");
+
+        $response->assertOk()->assertJsonCount(0, 'data');
+    });
+
+    it('leaves out the movements that keep on_hand only when asked', function (int $onHandChanged, array $expectedTypes) {
+        $store = Store::factory()->active()->create();
+        $variant = variantOfStore($store, onHand: 6);
+        $orderId = Order::factory()->for($store)->create()->id;
+        createStockMovement($store, $variant, [], now()->subHours(5));
+        createStockMovement($store, $variant, ['type' => 'reserve', 'order_id' => $orderId, 'on_hand_delta' => 0, 'reserved_delta' => 2], now()->subHours(4));
+        createStockMovement($store, $variant, ['type' => 'commit', 'order_id' => $orderId, 'on_hand_delta' => -2, 'reserved_delta' => -2], now()->subHours(3));
+        createStockMovement($store, $variant, ['type' => 'restock', 'order_id' => $orderId, 'on_hand_delta' => 2], now()->subHours(2));
+        createStockMovement($store, $variant, ['type' => 'release', 'order_id' => $orderId, 'on_hand_delta' => 0, 'reserved_delta' => -1], now()->subHour());
+
+        $response = $this->actingAs(User::findOrFail($store->owner_id))
+            ->getJson("/api/vendor/inventory/movements?on_hand_changed={$onHandChanged}");
+
+        $response->assertOk();
+        expect($response->json('data.*.type'))->toBe($expectedTypes);
+    })->with([
+        'asked' => [1, ['restock', 'commit', 'adjustment']],
+        'not asked' => [0, ['release', 'restock', 'commit', 'reserve', 'adjustment']],
+    ]);
+
+    it('combines the variant filter with the on_hand filter', function () {
+        $store = Store::factory()->active()->create();
+        $variant = variantOfStore($store, onHand: 6);
+        $orderId = Order::factory()->for($store)->create()->id;
+        $adjustment = createStockMovement($store, $variant, []);
+        createStockMovement($store, $variant, ['type' => 'reserve', 'order_id' => $orderId, 'on_hand_delta' => 0, 'reserved_delta' => 2]);
+        createStockMovement($store, variantOfStore($store, onHand: 7), []);
+
+        $response = $this->actingAs(User::findOrFail($store->owner_id))
+            ->getJson("/api/vendor/inventory/movements?variant_id={$variant->id}&on_hand_changed=1");
+
+        $response->assertOk();
+        expect($response->json('data.*.id'))->toBe([$adjustment->id]);
+    });
+
+    it('rejects an invalid movements filter with 422', function (string $query, string $errorField) {
+        $store = Store::factory()->active()->create();
+
+        $response = $this->actingAs(User::findOrFail($store->owner_id))
+            ->getJson("/api/vendor/inventory/movements?{$query}");
+
+        $response->assertStatus(422)->assertJsonValidationErrors($errorField);
+    })->with([
+        'a product id that is not a number' => ['product_id=abc', 'product_id'],
+        'an on_hand_changed that is neither 1 nor 0' => ['on_hand_changed=yes', 'on_hand_changed'],
+    ]);
 });

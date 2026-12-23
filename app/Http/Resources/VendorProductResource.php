@@ -13,18 +13,30 @@ class VendorProductResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'id' => $this->id,
-            'category_id' => $this->category_id,
-            'name' => $this->name,
-            'slug' => $this->slug,
-            'description' => $this->description,
-            'status' => $this->status->value,
-            'featured_status' => $this->featured_status->value,
-            'archived_at' => $this->archived_at?->toIso8601String(),
+            ...self::productFields($this->resource),
             'variants' => VariantResource::collection($this->whenLoaded('variants')),
             'images' => ProductImageResource::collection($this->whenLoaded('images')),
-            'created_at' => $this->created_at?->toIso8601String(),
-            'updated_at' => $this->updated_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * The product's own fields, which the list's summary sends too.
+     *
+     * @return array<string, mixed>
+     */
+    public static function productFields(Product $product): array
+    {
+        return [
+            'id' => $product->id,
+            'category_id' => $product->category_id,
+            'name' => $product->name,
+            'slug' => $product->slug,
+            'description' => $product->description,
+            'status' => $product->status->value,
+            'featured_status' => $product->featured_status->value,
+            'archived_at' => $product->archived_at?->toIso8601String(),
+            'created_at' => $product->created_at?->toIso8601String(),
+            'updated_at' => $product->updated_at?->toIso8601String(),
         ];
     }
 }

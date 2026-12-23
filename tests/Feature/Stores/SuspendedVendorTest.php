@@ -30,6 +30,8 @@ it('returns 403 STORE_NOT_WRITABLE for every change by a suspended seller', func
     'add a variant' => ['POST', 'products/1/variants'],
     'edit a variant' => ['PATCH', 'products/1/variants/1'],
     'adjust stock' => ['POST', 'variants/1/stock-adjustments'],
+    'adjust a product\'s stock' => ['POST', 'products/1/stock-adjustments'],
+    'rename option names' => ['POST', 'products/1/option-renames'],
 ]);
 
 it('still answers the reads of a suspended seller', function (string $path) {

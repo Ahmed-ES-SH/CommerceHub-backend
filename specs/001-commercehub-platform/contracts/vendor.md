@@ -97,21 +97,193 @@ the admin form calls it "Note for the store".
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/vendor/products` | `?status=&q=&page=` | `VendorProduct[]` | — | FR-CA-1 |
-| `POST /api/vendor/products` | `{ name, slug?, description?, category_id, status (draft/active), variants: [{ sku, attributes, price_cents, compare_at_price_cents?, on_hand, position? }] (≥ 1) }` | `201 VendorProduct` (initial stock written as `adjustment` movements) | `422` duplicate signature/SKU, compare-at ≤ price, level-1/inactive category, more than 3 option names or 50 variants | US-CAT-01 |
-| `GET /api/vendor/products/{id}` | — | `VendorProduct` with variants (incl. `on_hand`, `reserved`, `available`), images | `404` | FR-CA-1 |
-| `PATCH /api/vendor/products/{id}` | `{ name?, slug?, description?, category_id?, status? }` | `VendorProduct` | `422` (incl. level-1/inactive category), `404` | FR-CA-1 |
-| `DELETE /api/vendor/products/{id}` | — | `204` if never ordered; otherwise archives and returns `200 VendorProduct` | `404` | US-CAT-03 AC2 |
-| `POST /api/vendor/products/{id}/variants` | variant fields | `201 Variant` | `422` (also a 51st active variant or a 4th option name) | US-CAT-01 |
-| `PATCH /api/vendor/products/{id}/variants/{variantId}` | `{ sku?, attributes?, price_cents?, compare_at_price_cents?, position?, status? }` (no stock fields) | `Variant` | `422`, `404`, `422` archiving last active variant | US-CAT-01, US-CAT-03 |
-| `POST /api/vendor/variants/{variantId}/stock-adjustments` | `{ delta (≠ 0), note }` | `Variant` | `422` would go below reserved/0 | US-CAT-03 AC1 |
-| `POST /api/vendor/products/{id}/images` | multipart `image` (≤ 5 MB), `alt_text?` | `201 Image` | `422` type/size/spoofed, or a 9th image | US-CAT-02 |
-| `PATCH /api/vendor/products/{id}/images/{imageId}` | `{ alt_text?, sort_order? }` | `Image` | `404` | US-CAT-02 |
-| `DELETE /api/vendor/products/{id}/images/{imageId}` | — | `204` (files deleted after commit) | `404` | US-CAT-02 |
+| `GET /api/vendor/products` | `?status=&stock=&q=&sort=&page=&per_page=` (below) | `VendorProductSummary[]`, paginated, with `meta.counts` | `422` | FR-CA-1 |
+| `POST /api/vendor/products` | `{ name, slug?, description?, category_id, status (draft/active), variants: [{ sku, attributes, price_cents, compare_at_price_cents?, on_hand, position? }] (≥ 1), store_id? }` | `201 VendorProduct` (initial stock written as `adjustment` movements) | `422` duplicate signature/SKU, compare-at ≤ price, level-1/inactive category, more than 3 option names or 50 variants; `409 STORE_CHANGED` | US-CAT-01 |
+| `GET /api/vendor/products/{id}` | — | `VendorProduct` | `404` | FR-CA-1 |
+| `PATCH /api/vendor/products/{id}` | `{ name?, slug?, description?, category_id?, status? (draft/active/archived), store_id? }` | `VendorProduct` | `422` (incl. level-1/inactive category, activating without an active variant), `404`, `409 STORE_CHANGED` | FR-CA-1 |
+| `DELETE /api/vendor/products/{id}` | `{ store_id? }` | `204` | `404`, `409 PRODUCT_IN_ORDERS`, `409 STORE_CHANGED` | US-CAT-03 AC2 |
+| `POST /api/vendor/products/{id}/variants` | `{ sku, attributes, price_cents, compare_at_price_cents?, on_hand?, position?, store_id? }` | `201 Variant` | `422` (also a 51st active variant or a 4th option name), `404`, `409 STORE_CHANGED` | US-CAT-01 |
+| `PATCH /api/vendor/products/{id}/variants/{variantId}` | `{ sku?, attributes?, price_cents?, compare_at_price_cents?, position?, status?, store_id? }` (no stock fields) | `Variant` | `422` (incl. archiving the last active variant of an active product), `404`, `409 STORE_CHANGED` | US-CAT-01, US-CAT-03 |
+| `POST /api/vendor/variants/{variantId}/stock-adjustments` | `{ delta (≠ 0), note, store_id? }` | `Variant` | `422` would go below reserved/0, `404`, `409 STORE_CHANGED` | US-CAT-03 AC1 |
+| `POST /api/vendor/products/{id}/stock-adjustments` | `{ changes: [{ variant_id, delta, on_hand_seen }], note?, store_id? }` (below) | `StockRow[]` | `422`, `404`, `409 STOCK_CHANGED`, `409 STORE_CHANGED` | US-CAT-03 AC1 |
+| `POST /api/vendor/products/{id}/option-renames` | `{ renames: [{ from, to }], store_id? }` (below) | `VendorProduct` | `422`, `404`, `409 PRODUCT_BUSY`, `409 STORE_CHANGED` | US-CAT-01 |
+| `POST /api/vendor/products/{id}/images` | multipart `image` (≤ 4 MB, jpeg/png/webp by content), `alt_text?`, `store_id?` | `201 Image` | `422` type/size/spoofed, or a 9th image; `404`, `409 STORE_CHANGED` | US-CAT-02 |
+| `PATCH /api/vendor/products/{id}/images/{imageId}` | `{ alt_text?, sort_order?, store_id? }` | `Image` | `422`, `404`, `409 STORE_CHANGED` | US-CAT-02 |
+| `DELETE /api/vendor/products/{id}/images/{imageId}` | `{ store_id? }` | `204` (files deleted after commit) | `404`, `409 STORE_CHANGED` | US-CAT-02 |
 | `POST /api/vendor/products/{id}/featured-nomination` (P1) | — | `VendorProduct` (`nominated`) | `409 ILLEGAL_TRANSITION` | US-FEAT-01 |
-| `GET /api/vendor/inventory/movements` | `?variant_id=&page=` | `Movement[]` | — | FR-IN-1 |
+| `GET /api/vendor/inventory/movements` | `?variant_id=&product_id=&on_hand_changed=&page=&per_page=` (below) | `Movement[]`, paginated, newest first | `422` | FR-IN-1 |
 
 Every write that affects public pages dispatches `RevalidateStorefront` after commit.
+
+**The store a change is meant for.** Every product, variant, photo and stock write above takes an
+optional `store_id` (integer; a form field on the upload): the `id` of the store the page shows, so
+a page left open for a deleted store can't change the next one. An id that isn't the seller's own
+store's answers `409 STORE_CHANGED` and changes nothing; a value that isn't an integer answers `422`
+on `store_id`. It is checked after sign-in, ownership and suspension, and before the product is
+looked up and the other fields are checked. It never selects a store and is not saved. Without it the
+change applies to the seller's store.
+
+### Shapes
+
+`VendorProduct` = `{ id, category_id, name, slug, description, status, featured_status, archived_at,
+variants, images, created_at, updated_at }`. `variants` is every `Variant`, archived ones too, by
+`position`; `images` is every `Image`, by `sort_order`.
+
+`Variant` = `{ id, sku, attributes, options_signature, price_cents, compare_at_price_cents, on_hand,
+reserved, available, status, position }`; `available` = `on_hand − reserved`.
+
+`Image` = `{ id, key, urls: { "400", "800", "1600" }, width, height, alt_text, sort_order }`. `id` is
+the `{imageId}` of the photo routes.
+
+`StockRow` = `{ variant_id, variant_label, sku, on_hand, reserved, available }`. `variant_label` is as
+on cart and order lines (`"Red / M"`, `""` for a product without options).
+
+### Product list
+
+An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `status` | `draft`, `active`, `archived` | none: every status |
+| `stock` | `low`, `sold_out` | none: any stock |
+| `q` | text, at most 255 characters | none: no search |
+| `sort` | `name`, `name-desc`, `price`, `price-desc`, `stock`, `stock-desc`, `status`, `status-desc` | none: newest first |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 100 | `20` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field.
+
+**Low stock and sold out.** Only an `active` product can be either, and only its `active` variants
+count, each by its `available`. `LOW_STOCK_MAX` is `config('commerce.low_stock_max')`, 5.
+
+- `low_stock`: at least one variant has `available` from 1 to `LOW_STOCK_MAX`, whatever the others have.
+- `sold_out`: every variant has `available` 0.
+
+A product is never both: variants with 0 and 3 make it low, with 0 and 20 neither. `stock=low` lists
+the products with `low_stock: true` and `stock=sold_out` those with `sold_out: true`. `status` and
+`stock` both apply, so `status=draft&stock=low` is empty.
+
+**Order.** `name` is in the database's collation. `price` is by `price_from_cents`; a product without
+a price comes last in both directions. `stock` is by the product's `available`, fewest first. `status`
+is `active`, `draft`, `archived`. Each `-desc` value reverses its order. Without `sort`, and between
+products that tie, the newest comes first (`created_at`, then `id`), so pages are stable.
+
+**Search.** `q` matches any part of the product's name or of the SKU of any of its variants, archived
+ones too, ignoring case. `%`, `_` and `\` are ordinary characters.
+
+**Answer.** `{ data: VendorProductSummary[], links, meta }`, the usual paginator. `meta.counts` is
+`{ all, active, draft, archived, low_stock, sold_out }` (integers): how many of the store's products
+that match `q` fall under each. `status`, `stock`, `sort`, `page` and `per_page` don't change them.
+`all` is the sum of the three statuses; `low_stock` and `sold_out` products are also counted in
+`active`. The list runs a fixed number of queries, whatever the number of products and variants.
+
+`VendorProductSummary` has no `variants` or `images` (`GET /api/vendor/products/{id}` has them):
+
+| Field | Type | Content |
+|---|---|---|
+| `id`, `category_id`, `name`, `slug`, `description`, `status`, `featured_status`, `archived_at`, `created_at`, `updated_at` | | As on `VendorProduct` |
+| `price_from_cents`, `price_to_cents` | integer \| null | Lowest and highest price of the active variants; `null` without one |
+| `compare_at_from_cents` | integer \| null | `compare_at_price_cents` of the cheapest active variant (on equal prices, the first by `position`, then `id`) |
+| `on_hand`, `reserved`, `available` | integer | Totals over the active variants, `0` without one |
+| `variants_count` | integer | Number of active variants |
+| `low_stock`, `sold_out` | boolean | As above |
+| `image` | `Image` \| null | The first photo (lowest `sort_order`, then `id`) |
+| `stock_rows` | `StockRow[]` | One for each active variant, by `position`, then `id` |
+
+### Deleting and archiving a product
+
+**Delete** is for a product no order holds: its variants, photos, stock movements and shoppers' cart
+lines go with it, and the image files are deleted after commit. A product with a variant in any order,
+whatever the order's status (expired too), answers `409 PRODUCT_IN_ORDERS` and changes nothing. That
+includes an order placed while the delete runs.
+
+**Archive** is `PATCH` with `status: "archived"`. It sets `archived_at`; sending it again keeps the
+first one. The variants keep their status, stock, SKU and options. `status: "active"` puts the
+product on sale again when it has an active variant, otherwise `422` on `status`; `status: "draft"`
+needs none. Both clear `archived_at`. A product that the earlier `DELETE` archived has only archived
+variants: reactivate one with the variant `PATCH` first.
+
+### Changing a product's stock
+
+`POST /api/vendor/products/{id}/stock-adjustments` changes several variants of one product, all of
+them or none.
+
+| Field | Rules |
+|---|---|
+| `changes` | required, 1 to 50 entries (the limit of active variants) |
+| `changes.*.variant_id` | required integer: a variant of this product, active or archived, named once |
+| `changes.*.delta` | required integer from −1000000 to 1000000, not 0: send only the rows that change |
+| `changes.*.on_hand_seen` | required integer ≥ 0: the `on_hand` the seller was looking at |
+| `note` | optional, at most 255 characters; kept on every movement of this change |
+
+- `422 VALIDATION_FAILED`: a field breaks its rule; a repeated `variant_id` is reported on
+  `changes.N.variant_id`.
+- `404 NOT_FOUND`: the product isn't the store's, or a `variant_id` isn't one of this product's.
+- `409 STOCK_CHANGED`: in any row `on_hand` differs from `on_hand_seen`, or `on_hand + delta` is below
+  `reserved`. The rows are compared while locked. A change of `reserved` alone doesn't refuse, unless
+  the result would fall below it.
+
+The success answer is `200 { data: StockRow[] }`: the changed variants, by `variant_id`, after one
+`adjustment` movement each. Sending the same body again answers `409 STOCK_CHANGED`, because
+`on_hand` has moved, so a retry doesn't count twice.
+
+`STOCK_CHANGED` carries the current numbers of every requested variant, by `variant_id`:
+
+```json
+{
+  "code": "STOCK_CHANGED",
+  "message": "The stock changed since you looked.",
+  "errors": null,
+  "details": {
+    "variants": [{ "variant_id": 12, "on_hand": 9, "reserved": 2, "available": 7 }]
+  }
+}
+```
+
+### Renaming a product's option names
+
+An option name is a key of `attributes`. `POST /api/vendor/products/{id}/option-renames` renames
+names on every variant of the product, archived ones too, in one transaction: all of them or none.
+Values don't change and `options_signature` is built again. One variant `PATCH` at a time can't do
+this for a product with 3 option names: each is refused for the old names the other variants carry.
+
+| Field | Rules |
+|---|---|
+| `renames` | required list of 1 to 3 entries |
+| `renames.*.from` | required: an option name of at least one variant of this product, active or archived |
+| `renames.*.to` | required: 1 to 50 characters without `:` or `|` |
+
+Names are compared without surrounding spaces and ignoring case, as everywhere else. No `from` may
+be listed twice, and no `to`. A `to` may not be a name the product already has, unless this request
+renames that one away: swapping two names (`A` to `B` and `B` to `A`) and changing only the case
+(`color` to `Color`) both work.
+
+- `422 VALIDATION_FAILED`, on `renames`, `renames.N.from` or `renames.N.to`: a rule above is broken,
+  or `to` would make a variant's `options_signature` longer than 255 characters.
+- `404 NOT_FOUND`: the product isn't the store's.
+- `409 PRODUCT_BUSY`: another change holds one of the product's variants, such as a checkout, a cart
+  change or a stock change. Nothing changed, and sending it again in a moment works. The server has
+  already tried 3 times, 100 ms apart. It never waits for a variant, so a rename can't make a
+  checkout fail.
+
+The success answer is `200 VendorProduct`.
+
+### Stock movements
+
+| Parameter | Values |
+|---|---|
+| `variant_id` | integer ≥ 1 |
+| `product_id` | integer ≥ 1: the movements of all this product's variants, archived ones too |
+| `on_hand_changed` | `1` keeps only movements that change `on_hand` (`commit`, a sale; `restock`; `adjustment`) and leaves out `reserve` and `release`; `0`, the default, keeps all |
+| `page` | integer ≥ 1, default `1` |
+| `per_page` | integer 1 to 100, default `20` |
+
+The filters combine. An id that is unknown or another store's matches nothing: `200` with an empty
+list.
+
+`Movement` = `{ id, variant_id, order_id, type, on_hand_delta, reserved_delta, on_hand_after,
+reserved_after, actor_type, actor_id, note, created_at }`; `order_id`, `actor_id` and `note` may be
+`null`.
 
 ## Orders
 

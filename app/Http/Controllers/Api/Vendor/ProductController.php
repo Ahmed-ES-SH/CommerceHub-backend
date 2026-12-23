@@ -3,14 +3,16 @@
 namespace App\Http\Controllers\Api\Vendor;
 
 use App\Domain\Catalog\Actions\CreateProduct;
-use App\Domain\Catalog\Actions\DeleteOrArchiveProduct;
+use App\Domain\Catalog\Actions\DeleteProduct;
 use App\Domain\Catalog\Actions\UpdateProduct;
+use App\Domain\Catalog\Queries\ListVendorProducts;
 use App\Domain\Stores\Models\Store;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Vendor\ProductIndexRequest;
 use App\Http\Requests\Vendor\StoreProductRequest;
 use App\Http\Requests\Vendor\UpdateProductRequest;
 use App\Http\Resources\VendorProductResource;
+use App\Http\Resources\VendorProductSummaryResource;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -20,23 +22,15 @@ use Symfony\Component\HttpFoundation\Response;
 #[Group('Vendor', weight: 3)]
 class ProductController extends Controller
 {
-    public function index(ProductIndexRequest $request, Store $store): AnonymousResourceCollection
+    public function index(ProductIndexRequest $request, Store $store, ListVendorProducts $listVendorProducts): AnonymousResourceCollection
     {
-        $products = $store->products()
-            ->with(['variants', 'images'])
-            ->when($request->validated('status'), fn ($query, string $status) => $query->where('status', $status))
-            ->when($request->validated('q'), function ($query, string $search): void {
-                $pattern = '%'.addcslashes($search, '\%_').'%';
-                $query->where(function ($productQuery) use ($pattern): void {
-                    $productQuery->where('name', 'ilike', $pattern)
-                        ->orWhereHas('variants', fn ($variants) => $variants->where('sku', 'ilike', $pattern));
-                });
-            })
-            ->orderByDesc('created_at')->orderByDesc('id')
+        $filters = $request->filters();
+        $products = $listVendorProducts->products($store, $filters)
             ->paginate($request->perPage())
             ->withQueryString();
 
-        return VendorProductResource::collection($products);
+        return VendorProductSummaryResource::collection($products)
+            ->additional(['meta' => ['counts' => $listVendorProducts->counts($store, $filters->search)]]);
     }
 
     public function store(StoreProductRequest $request, Store $store, CreateProduct $createProduct): JsonResponse
@@ -62,14 +56,12 @@ class ProductController extends Controller
         return new VendorProductResource($updateProduct->handle($model, $store, $request->validated()));
     }
 
-    public function destroy(int $product, Store $store, DeleteOrArchiveProduct $deleteOrArchiveProduct): Response|VendorProductResource
+    public function destroy(int $product, Store $store, DeleteProduct $deleteProduct): Response
     {
-        $model = $store->products()->with(['variants', 'images'])->findOrFail($product);
+        $model = $store->products()->findOrFail($product);
         Gate::authorize('delete', [$model, $store]);
-        if ($deleteOrArchiveProduct->handle($model, $store)) {
-            return response()->noContent();
-        }
+        $deleteProduct->handle($model, $store);
 
-        return new VendorProductResource($model->refresh()->load(['variants', 'images']));
+        return response()->noContent();
     }
 }

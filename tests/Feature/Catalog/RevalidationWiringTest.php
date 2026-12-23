@@ -2,16 +2,16 @@
 
 use App\Domain\Catalog\Actions\AddProductImage;
 use App\Domain\Catalog\Actions\AddVariant;
-use App\Domain\Catalog\Actions\DeleteOrArchiveProduct;
+use App\Domain\Catalog\Actions\DeleteProduct;
 use App\Domain\Catalog\Actions\DeleteProductImage;
+use App\Domain\Catalog\Actions\RenameProductOptions;
 use App\Domain\Catalog\Actions\UpdateProduct;
 use App\Domain\Catalog\Actions\UpdateVariant;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
-use App\Domain\Orders\Models\Order;
-use App\Domain\Orders\Models\OrderItem;
+use App\Domain\Inventory\Actions\AdjustProductStock;
 use App\Domain\Stores\Actions\ChangeStoreStatus;
 use App\Domain\Stores\Actions\RemoveStoreLogo;
 use App\Domain\Stores\Actions\UpdateStoreLogo;
@@ -36,6 +36,33 @@ function revalidationVariantPriceChange(): array
     $variant = ProductVariant::factory()->for($product)->create();
 
     return [$product->store, fn () => app(UpdateVariant::class)->handle($variant, $product, $product->store, ['price_cents' => 3200])];
+}
+
+/**
+ * Builds a product with one variant and returns its store with the product's stock change to run.
+ *
+ * @return array{Store, Closure(): mixed}
+ */
+function revalidationProductStockChange(): array
+{
+    $product = Product::factory()->active()->create();
+    $variant = ProductVariant::factory()->for($product)->create();
+    $vendor = User::findOrFail($product->store->owner_id);
+
+    return [$product->store, fn () => app(AdjustProductStock::class)->handle($product, $product->store, $vendor, [$variant->id => ['delta' => 3, 'on_hand_seen' => 0]], note: null)];
+}
+
+/**
+ * Builds a product with one variant and returns its store with an option rename to run.
+ *
+ * @return array{Store, Closure(): mixed}
+ */
+function revalidationOptionRename(): array
+{
+    $product = Product::factory()->active()->create();
+    ProductVariant::factory()->for($product)->create(['attributes' => ['Color' => 'Red'], 'options_signature' => 'color:red']);
+
+    return [$product->store, fn () => app(RenameProductOptions::class)->handle($product, $product->store, [['from' => 'Color', 'to' => 'Tone']])];
 }
 
 /**
@@ -67,18 +94,17 @@ describe('US4 AC3 FR-016 NFR-TEN-5 storefront revalidation wiring', function () 
         Queue::assertNotPushed(RevalidateStorefront::class, fn (RevalidateStorefront $job): bool => $job->target === "store:{$otherStore->id}");
     })->with([
         'variant price change' => [fn (): array => revalidationVariantPriceChange()],
+        'product stock change' => [fn (): array => revalidationProductStockChange()],
+        'option names renamed' => [fn (): array => revalidationOptionRename()],
         'product archived by status' => [function (): array {
             $product = Product::factory()->active()->create();
 
             return [$product->store, fn () => app(UpdateProduct::class)->handle($product, $product->store, ['status' => 'archived'])];
         }],
-        'ordered product archived on delete' => [function (): array {
+        'product deleted' => [function (): array {
             $product = Product::factory()->active()->create();
-            $variant = ProductVariant::factory()->for($product)->create();
-            $order = Order::factory()->for($product->store)->create();
-            OrderItem::factory()->for($order)->for($variant, 'variant')->create(['store_id' => $product->store_id]);
 
-            return [$product->store, fn () => expect(app(DeleteOrArchiveProduct::class)->handle($product, $product->store))->toBeFalse()];
+            return [$product->store, fn () => app(DeleteProduct::class)->handle($product, $product->store)];
         }],
         'variant added' => [function (): array {
             $product = Product::factory()->active()->create();
@@ -141,6 +167,8 @@ describe('US4 AC3 FR-016 NFR-TEN-5 storefront revalidation wiring', function () 
         Queue::assertNotPushed(RevalidateStorefront::class);
     })->with([
         'variant price change' => [fn (): array => revalidationVariantPriceChange()],
+        'product stock change' => [fn (): array => revalidationProductStockChange()],
+        'option names renamed' => [fn (): array => revalidationOptionRename()],
         'store suspension' => [fn (): array => revalidationStoreSuspension()],
     ]);
 });

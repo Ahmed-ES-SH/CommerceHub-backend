@@ -10,6 +10,14 @@ namespace App\Domain\Catalog\Support;
 final class OptionNames
 {
     /**
+     * One name the way names are compared.
+     */
+    public static function normalize(string $name): string
+    {
+        return mb_strtolower(trim($name));
+    }
+
+    /**
      * The option names of one variant's attributes.
      *
      * @param  array<string, mixed>  $attributes
@@ -20,7 +28,7 @@ final class OptionNames
         $names = [];
 
         foreach (array_keys($attributes) as $key) {
-            $name = mb_strtolower(trim((string) $key));
+            $name = self::normalize((string) $key);
 
             if (! in_array($name, $names, true)) {
                 $names[] = $name;

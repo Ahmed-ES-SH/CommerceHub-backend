@@ -129,11 +129,12 @@ archives a variant; the product page and carts reflect the changes and past orde
    **When** saved, **Then** the save is rejected.
 3. **Given** a compare-at price not greater than the price, **When** saved, **Then** it is rejected;
    prices are whole cents and never negative.
-4. **Given** an image over 5 MB, of the wrong type, or with a spoofed extension, **When** uploaded,
+4. **Given** an image over 4 MB, of the wrong type, or with a spoofed extension, **When** uploaded,
    **Then** it is rejected; a valid image is stored in three sizes with location data removed.
 5. **Given** a stock adjustment, **When** saved, **Then** an inventory movement records it.
-6. **Given** a product referenced by past orders, **When** the vendor deletes it, **Then** he can only
-   archive it; archived variants disappear from the product page and from carts on the next refresh.
+6. **Given** a product referenced by past orders, **When** the vendor deletes it, **Then** it is
+   refused and he can only archive it; archiving leaves its variants as they are, and the archived
+   product disappears from public pages and from carts on the next refresh.
 7. **Given** an admin managing categories, **When** she creates a third nesting level, **Then** it is
    rejected; vendors cannot create categories.
 
@@ -494,7 +495,7 @@ export the list as the vendor; another vendor cannot see the list.
 - **FR-012**: Vendors MUST be able to create, edit and archive products and variants; products with
   order history MUST NOT be deletable. A product has at most 3 kinds of options and 50 variants, and
   can go on sale without an image. [FR-CA-1, PRD OQ-28]
-- **FR-013**: Product images MUST be content-verified, max 5 MB, metadata stripped, stored in three
+- **FR-013**: Product images MUST be content-verified, max 4 MB, metadata stripped, stored in three
   sizes under random names, at most 8 per product. [FR-CA-2, PRD OQ-28]
 - **FR-014**: Admins MUST manage platform-wide categories with at most two levels; every product MUST
   belong to an active second-level category. Unused categories can be deleted, used ones only hidden.

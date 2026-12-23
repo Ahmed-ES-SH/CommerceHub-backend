@@ -120,7 +120,7 @@ Every field of `AdminStore`, and:
 | `balance` | `{ available_cents, pending_cents, paid_out_cents }` (integers) | `available_cents` may be negative (data-model.md §VendorLedgerEntry); `paid_out_cents` is the sum of the store's payouts |
 | `window_photos` | `ProductImage[]` | The first photo of up to three `active` products that have one, newest product first; `[]` when there are none |
 
-`ProductImage` = `{ key, urls: { "400", "800", "1600" }, width, height, alt_text, sort_order }`;
+`ProductImage` = `{ id, key, urls: { "400", "800", "1600" }, width, height, alt_text, sort_order }`;
 `alt_text` is a string or `null`.
 
 ## Vendor payouts

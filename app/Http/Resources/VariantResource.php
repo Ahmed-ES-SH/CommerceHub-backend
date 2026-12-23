@@ -15,7 +15,7 @@ class VariantResource extends JsonResource
         return [
             'id' => $this->id,
             'sku' => $this->sku,
-            'attributes' => $this->attributes,
+            'attributes' => (object) $this->attributes,
             'options_signature' => $this->options_signature,
             'price_cents' => $this->price_cents,
             'compare_at_price_cents' => $this->compare_at_price_cents,

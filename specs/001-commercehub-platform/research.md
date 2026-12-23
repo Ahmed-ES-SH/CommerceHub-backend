@@ -145,7 +145,7 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
 
 - **Decision**: `intervention/image` (driver: Imagick if available in the image, else GD with WebP)
   behind `Support\ImageProcessor`. Validate with Form Request `mimetypes:image/jpeg,image/png,image/webp`
-  (content-based via `finfo`) and size (5 MB products, 2 MB logos); re-encode to WebP (strips
+  (content-based via `finfo`) and size (4 MB products, 2 MB logos); re-encode to WebP (strips
   EXIF); sizes 400/800/1600 width for products, 128/512 bounding box for logos; key
   `products/{store_id}/{uuid}` or `stores/{store_id}/{uuid}`; upload to the `r2` disk (S3 driver).
   Old objects are deleted by a queued job dispatched after commit.

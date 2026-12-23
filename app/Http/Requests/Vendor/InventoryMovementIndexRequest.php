@@ -17,6 +17,8 @@ class InventoryMovementIndexRequest extends FormRequest
     {
         return [
             'variant_id' => ['sometimes', 'integer', 'min:1'],
+            'product_id' => ['sometimes', 'integer', 'min:1'],
+            'on_hand_changed' => ['sometimes', 'boolean'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ];

@@ -25,6 +25,8 @@ use App\Http\Controllers\Api\Vendor\BalanceController;
 use App\Http\Controllers\Api\Vendor\InventoryMovementController;
 use App\Http\Controllers\Api\Vendor\ProductController;
 use App\Http\Controllers\Api\Vendor\ProductImageController;
+use App\Http\Controllers\Api\Vendor\ProductOptionRenameController;
+use App\Http\Controllers\Api\Vendor\ProductStockAdjustmentController;
 use App\Http\Controllers\Api\Vendor\StockAdjustmentController;
 use App\Http\Controllers\Api\Vendor\StoreController as VendorStoreController;
 use App\Http\Controllers\Api\Vendor\StoreLogoController;
@@ -100,6 +102,24 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
             Route::post('store/logo', [StoreLogoController::class, 'update'])->name('store.logo.update');
             Route::delete('store/logo', [StoreLogoController::class, 'destroy'])->name('store.logo.destroy');
             Route::post('store/resubmit', [VendorStoreController::class, 'resubmit'])->name('store.resubmit');
+
+            Route::post('products', [ProductController::class, 'store'])->name('products.store');
+            Route::patch('products/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('products.update');
+            Route::delete('products/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('products.destroy');
+            Route::post('products/{product}/images', [ProductImageController::class, 'store'])->whereNumber('product')->name('products.images.store');
+            Route::patch('products/{product}/images/{imageId}', [ProductImageController::class, 'update'])
+                ->whereNumber('product')->whereNumber('imageId')->name('products.images.update');
+            Route::delete('products/{product}/images/{imageId}', [ProductImageController::class, 'destroy'])
+                ->whereNumber('product')->whereNumber('imageId')->name('products.images.destroy');
+            Route::post('products/{product}/variants', [VariantController::class, 'store'])->whereNumber('product')->name('products.variants.store');
+            Route::patch('products/{product}/variants/{variantId}', [VariantController::class, 'update'])
+                ->whereNumber('product')->whereNumber('variantId')->name('products.variants.update');
+            Route::post('products/{product}/stock-adjustments', [ProductStockAdjustmentController::class, 'store'])
+                ->whereNumber('product')->name('products.stock-adjustments.store');
+            Route::post('products/{product}/option-renames', [ProductOptionRenameController::class, 'store'])
+                ->whereNumber('product')->name('products.option-renames.store');
+            Route::post('variants/{variantId}/stock-adjustments', [StockAdjustmentController::class, 'store'])
+                ->whereNumber('variantId')->name('variants.stock-adjustments.store');
         });
         Route::delete('store', [VendorStoreController::class, 'destroy'])->name('store.destroy');
         Route::get('store/history', [VendorStoreController::class, 'history'])->name('store.history');
@@ -107,20 +127,7 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::get('ledger', [BalanceController::class, 'ledger'])->name('ledger');
         Route::get('payouts', [BalanceController::class, 'payouts'])->name('payouts');
         Route::get('products', [ProductController::class, 'index'])->name('products.index');
-        Route::post('products', [ProductController::class, 'store'])->name('products.store');
         Route::get('products/{product}', [ProductController::class, 'show'])->whereNumber('product')->name('products.show');
-        Route::patch('products/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('products.update');
-        Route::delete('products/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('products.destroy');
-        Route::post('products/{product}/images', [ProductImageController::class, 'store'])->whereNumber('product')->name('products.images.store');
-        Route::patch('products/{product}/images/{imageId}', [ProductImageController::class, 'update'])
-            ->whereNumber('product')->whereNumber('imageId')->name('products.images.update');
-        Route::delete('products/{product}/images/{imageId}', [ProductImageController::class, 'destroy'])
-            ->whereNumber('product')->whereNumber('imageId')->name('products.images.destroy');
-        Route::post('products/{product}/variants', [VariantController::class, 'store'])->whereNumber('product')->name('products.variants.store');
-        Route::patch('products/{product}/variants/{variantId}', [VariantController::class, 'update'])
-            ->whereNumber('product')->whereNumber('variantId')->name('products.variants.update');
-        Route::post('variants/{variantId}/stock-adjustments', [StockAdjustmentController::class, 'store'])
-            ->whereNumber('variantId')->name('variants.stock-adjustments.store');
         Route::get('inventory/movements', [InventoryMovementController::class, 'index'])->name('inventory.movements.index');
     });
 
