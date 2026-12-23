@@ -19,8 +19,8 @@ There is one Stripe account and no Stripe Connect (owner decision 2026-12-09, re
 
 **Handlers** (each a state-machine transition). A handler reads the order's state first; an event that
 does not fit it gets `outcome = ignored`. Expected ones are logged as info: repeats, such as an ending for an
-order that has already ended or is confirmed, and a completed session that is not paid. Any other event that a
-handler ignores is logged as an error.
+order that has already ended or is confirmed, a completed session that is not paid, and a refund event that
+arrives after a later one. Any other event that a handler ignores is logged as an error.
 
 | Event | Effect | IDs |
 |---|---|---|
@@ -31,7 +31,7 @@ handler ignores is logged as an error.
 | `checkout.session.expired` | Release, release coupon, `expired/unpaid`, `SESSION_EXPIRED` (no-op if already expired) | US-CHK-04 |
 | `refund.created`, `refund.updated` (`pending` or `requires_action`) | The refund id is saved; the state stays `refund_pending` | US-ORD-03 AC3 |
 | `refund.created`, `refund.updated` (`succeeded`) | `refund_pending → refunded`, `refunded_at`; refund email. No ledger entry: `CancelPaidOrder` already wrote it | US-ORD-03 AC3, FR-010 |
-| `refund.created`, `refund.updated`, `refund.failed` (`failed` or `canceled`) | `refund_pending → refund_failed`, or `refunded → refund_failed` when the refund fails after it succeeded; final. Reason stored, alert `refund_failed`, "refund delayed" email. The ledger does not change | US-ORD-03 AC3 |
+| `refund.created`, `refund.updated`, `refund.failed` (`failed` or `canceled`) | `refund_pending → refund_failed`, or `refunded → refund_failed` when the refund fails after it succeeded; final. Stripe's reason stored, or the refund's status when Stripe gives none; alert `refund_failed`, "refund delayed" email. The ledger does not change | US-ORD-03 AC3 |
 
 - **`ORDER_NOT_PAYABLE` path:** the order stays `expired`, its payment goes `paid → refund_pending`.
 - **`AMOUNT_MISMATCH` path:** the order is `cancelled`, its stock is released, its payment goes
@@ -45,13 +45,18 @@ Order lookup: Checkout Session `metadata.order_id` (set at creation) and
 - A Checkout Session event of another session than the order's own `stripe_checkout_session_id` (also when
   the order has none saved), or of no known order, is ignored. If that session was paid, it also raises a
   `webhook_processing_failed` alert, with the order when it is known.
-- A refund made by hand in Stripe counts only when the order is in `refund_pending` and the refund is for
-  the full total. Any other one is ignored and logged as an error.
+- A refund counts only for the order's own `stripe_payment_intent_id`. The first one that counts is saved as
+  `stripe_refund_id`; from then on only its events change the order. Before that, the order must be in
+  `refund_pending`, and the refund must be ours (`metadata.order_id`) or made by hand in Stripe.
+- A refund made by hand counts only when it is for the full amount that was paid and has not failed or been
+  canceled. That amount comes from the paid session event, because an order that was paid a wrong amount has
+  another `grand_total_cents`.
+- Any other refund is ignored and logged as an error, without an alert.
 
 **Retries**: the job retries 5 times with backoff on unexpected errors. After the last failure:
 `outcome = failed`, `error` stored (no secrets), alert `webhook_processing_failed`. `payments:reconcile`
-runs unfinished and failed events again. A late failure never overwrites an event that another try has
-already finished.
+runs unfinished and failed events again; an event that fails again raises no second alert. A late failure
+never overwrites an event that another try has already finished (`processed` or `ignored`).
 
 ## Outbound: Stripe API calls (`Payments\StripeGateway`)
 
@@ -98,5 +103,5 @@ retried 3 times, then logged; pages still refresh by the hourly fallback.
 | daily | `sanctum:prune-expired --hours=24` | Remove expired tokens | US-AUTH-01 AC3 |
 | daily | `model:prune` for `CartMerge` | Remove merge ids older than 30 days | US-CART-02 |
 | every 5 min | `orders:expire-stale` (safety net) | For pending orders past `reserved_until + 5 min`, oldest first, 100 at most: expire the Stripe session first, then release (no-op when the webhook already did). Never two runs at once (the lock ends after 15 min); one failure doesn't stop the rest. A session that is already complete while the order still waits leaves the order as it is and raises a `webhook_processing_failed` alert with the order | FR-IN-2 |
-| every 15 min | `payments:reconcile` | Looks at the last 3 days without the newest 10 minutes, never two runs at once. `RetryUnfinishedPaymentEvents` runs unfinished and failed events again; `ResendMissingRefunds` sends `RefundOrder` again for orders in `refund_pending` without a refund id. An error in one doesn't stop the other | US-CHK-05 |
+| every 15 min | `payments:reconcile` | Looks at the last 3 days without the newest 10 minutes, never two runs at once (the lock ends after 30 min). `RetryUnfinishedPaymentEvents` runs unfinished and failed events again, by `received_at`; `ResendMissingRefunds` sends `RefundOrder` again for orders in `refund_pending` without a refund id, by `refund_requested_at`. An error in one doesn't stop the other | US-CHK-05 |
 | daily | `uploads:prune-orphans` (optional) | Remove R2 objects with no DB row older than 1 day | NFR-DATA-6 |

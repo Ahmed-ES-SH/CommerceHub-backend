@@ -9,12 +9,13 @@ use App\Domain\Orders\Actions\TransitionOrder;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatusReason;
 use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Jobs\RefundOrder;
 use App\Domain\Payments\Models\PaymentEvent;
 
 /**
- * Money arrived that the order cannot accept (US-CHK-05): the order moves to `refund_pending` and an
- * admin is alerted once. The store gets no credit and the shopper keeps the cart. Runs in
- * ProcessPaymentEvent's transaction, with the order already locked.
+ * Money arrived that the order cannot accept (US-CHK-05): the order moves to `refund_pending`, an admin is
+ * alerted once, and the refund is requested after the commit. The store gets no credit and the shopper keeps
+ * the cart. Runs in ProcessPaymentEvent's transaction, with the order already locked.
  */
 class RefundUnacceptedPayment
 {
@@ -37,6 +38,7 @@ class RefundUnacceptedPayment
         }
 
         $this->alert($order, $reason, $paymentEvent);
+        RefundOrder::dispatch($order);
     }
 
     private function alert(Order $order, OrderStatusReason $reason, PaymentEvent $paymentEvent): void
@@ -47,7 +49,7 @@ class RefundUnacceptedPayment
 
         $this->raiseAdminAlert->handle(
             $type,
-            "Order {$order->number}: {$problem}. The payment has to be refunded.",
+            "Order {$order->number}: {$problem}. The payment is refunded automatically.",
             order: $order,
             paymentEvent: $paymentEvent,
         );

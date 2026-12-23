@@ -8,7 +8,9 @@ use App\Domain\Payments\Exceptions\PaymentEventNotApplicable;
 use App\Domain\Payments\Handlers\PaymentEventHandler;
 use App\Domain\Payments\Jobs\ProcessPaymentEvent;
 use App\Domain\Payments\Models\PaymentEvent;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 
 /*
@@ -70,7 +72,7 @@ describe('NFR-OPS-1 ProcessPaymentEvent', function () {
             ->processed_at->not->toBeNull();
     });
 
-    it('does not run the handler again for an event that already has an outcome', function () {
+    it('does not run the handler again for an event that is already processed', function () {
         $runs = 0;
         handleCheckoutCompletedWith(function () use (&$runs) {
             $runs++;
@@ -169,5 +171,60 @@ describe('NFR-OPS-1 ProcessPaymentEvent', function () {
             ->order_id->toBe($paymentEvent->order_id)
             ->payment_event_id->toBe($paymentEvent->id)
             ->message->not->toContain('sk_test_');
+    });
+
+    it('raises no second alert when an event without an order keeps failing', function () {
+        $paymentEvent = PaymentEvent::factory()->create();
+
+        (new ProcessPaymentEvent($paymentEvent))->failed(new RuntimeException('First run.'));
+        (new ProcessPaymentEvent($paymentEvent->fresh()))->failed(new RuntimeException('Later run.'));
+
+        expect(AdminAlert::query()->count())->toBe(1)
+            ->and($paymentEvent->fresh()->error)->toBe('Later run.');
+    });
+
+    it('runs a failed event again and clears its error', function () {
+        handleCheckoutCompletedWith(fn () => null);
+        $paymentEvent = PaymentEvent::factory()->checkoutCompleted(Order::factory()->create())
+            ->create(['outcome' => PaymentEventOutcome::Failed, 'error' => 'Connection lost.']);
+
+        ProcessPaymentEvent::dispatchSync($paymentEvent);
+
+        expect($paymentEvent->fresh())
+            ->outcome->toBe(PaymentEventOutcome::Processed)
+            ->processed_at->not->toBeNull()
+            ->error->toBeNull();
+    });
+});
+
+describe('an event that another try finished first', function () {
+    it('is not overwritten by a late failure', function () {
+        handleCheckoutCompletedWith(fn () => null);
+        $paymentEvent = checkoutCompletedPaymentEvent();
+        $lateTry = new ProcessPaymentEvent(PaymentEvent::query()->findOrFail($paymentEvent->id));
+        ProcessPaymentEvent::dispatchSync($paymentEvent);
+
+        $lateTry->failed(new RuntimeException('Timed out.'));
+
+        expect($paymentEvent->fresh())
+            ->outcome->toBe(PaymentEventOutcome::Processed)
+            ->error->toBeNull()
+            ->and(AdminAlert::query()->count())->toBe(0);
+    });
+
+    it('is not overwritten when this try finds that it no longer fits the order', function () {
+        handleCheckoutCompletedWith(fn () => throw new PaymentEventNotApplicable('Order is no longer pending payment.'));
+        $paymentEvent = checkoutCompletedPaymentEvent();
+        // The other try finishes between this handler's rollback and the recording of its outcome.
+        Event::listen(TransactionRolledBack::class, fn () => PaymentEvent::query()
+            ->whereKey($paymentEvent->id)
+            ->update(['outcome' => PaymentEventOutcome::Processed, 'processed_at' => now()]));
+
+        ProcessPaymentEvent::dispatchSync($paymentEvent);
+
+        expect($paymentEvent->fresh())
+            ->outcome->toBe(PaymentEventOutcome::Processed)
+            ->error->toBeNull()
+            ->and(AdminAlert::query()->count())->toBe(0);
     });
 });

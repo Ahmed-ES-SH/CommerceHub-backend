@@ -46,6 +46,14 @@ class PaymentEvent extends Model
     }
 
     /**
+     * Whether nothing is left to do. A failed event is not finished: payments:reconcile runs it again.
+     */
+    public function isFinished(): bool
+    {
+        return in_array($this->outcome, [PaymentEventOutcome::Processed, PaymentEventOutcome::Ignored], true);
+    }
+
+    /**
      * Whether a Checkout Session event says that the shopper's money arrived.
      */
     public function reportsPayment(): bool

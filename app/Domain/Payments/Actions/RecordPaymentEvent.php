@@ -6,6 +6,7 @@ use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Models\PaymentEvent;
 use Illuminate\Support\Carbon;
 use Stripe\Event;
+use Stripe\Refund;
 
 /**
  * Stores a verified Stripe event once per `stripe_event_id` (research R7):
@@ -32,7 +33,7 @@ class RecordPaymentEvent
     private function rowFor(array $payload): array
     {
         $stripeObject = $payload['data']['object'] ?? [];
-        $order = $this->orderFor($stripeObject['metadata']['order_id'] ?? null);
+        $order = $this->orderFor($stripeObject);
 
         return [
             'stripe_event_id' => $payload['id'],
@@ -56,12 +57,22 @@ class RecordPaymentEvent
         return Carbon::createFromTimestamp($created);
     }
 
-    private function orderFor(mixed $orderId): ?Order
+    /**
+     * The order named in our metadata. A refund made by hand has none, so the payment it returns finds the
+     * order. Only refunds do that: a Checkout Session names a payment too, but must name its order itself.
+     *
+     * @param  array<string, mixed>  $stripeObject
+     */
+    private function orderFor(array $stripeObject): ?Order
     {
-        if (! is_numeric($orderId)) {
-            return null;
+        $orders = Order::query()->select(['id', 'store_id']);
+        $orderId = $stripeObject['metadata']['order_id'] ?? null;
+        $order = is_numeric($orderId) ? $orders->clone()->find((int) $orderId) : null;
+
+        if ($order !== null || ($stripeObject['object'] ?? null) !== Refund::OBJECT_NAME || ! isset($stripeObject['payment_intent'])) {
+            return $order;
         }
 
-        return Order::query()->select(['id', 'store_id'])->find((int) $orderId);
+        return $orders->firstWhere('stripe_payment_intent_id', $stripeObject['payment_intent']);
     }
 }

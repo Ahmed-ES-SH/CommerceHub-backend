@@ -166,11 +166,11 @@ function reservedOrder(array $attributes = []): Order
 }
 
 /**
- * Delivers a Checkout Session event of the order's own session through the signed webhook.
+ * Delivers an event about the Stripe object through the signed webhook.
  *
- * @param  array<string, mixed>  $sessionChanges  overrides of the Checkout Session in the payload
+ * @param  array<string, mixed>  $stripeObject
  */
-function deliverSessionEvent(Order $order, string $type, string $eventId = 'evt_1', array $sessionChanges = []): PaymentEvent
+function deliverStripeEvent(string $type, string $eventId, array $stripeObject): PaymentEvent
 {
     config(['services.stripe.webhook_secret' => 'whsec_platform']);
     $payload = json_encode([
@@ -179,13 +179,7 @@ function deliverSessionEvent(Order $order, string $type, string $eventId = 'evt_
         'type' => $type,
         'created' => now()->timestamp,
         'livemode' => false,
-        'data' => ['object' => [
-            'id' => $order->stripe_checkout_session_id,
-            'object' => 'checkout.session',
-            'payment_status' => 'unpaid',
-            'metadata' => ['order_id' => (string) $order->id],
-            ...$sessionChanges,
-        ]],
+        'data' => ['object' => $stripeObject],
     ]);
 
     test()->call('POST', '/api/webhooks/stripe', server: [
@@ -194,6 +188,22 @@ function deliverSessionEvent(Order $order, string $type, string $eventId = 'evt_
     ], content: $payload)->assertOk();
 
     return PaymentEvent::query()->where('stripe_event_id', $eventId)->sole();
+}
+
+/**
+ * Delivers a Checkout Session event of the order's own session.
+ *
+ * @param  array<string, mixed>  $sessionChanges  overrides of the Checkout Session in the payload
+ */
+function deliverSessionEvent(Order $order, string $type, string $eventId = 'evt_1', array $sessionChanges = []): PaymentEvent
+{
+    return deliverStripeEvent($type, $eventId, [
+        'id' => $order->stripe_checkout_session_id,
+        'object' => 'checkout.session',
+        'payment_status' => 'unpaid',
+        'metadata' => ['order_id' => (string) $order->id],
+        ...$sessionChanges,
+    ]);
 }
 
 /**

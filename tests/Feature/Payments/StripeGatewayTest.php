@@ -153,7 +153,9 @@ describe('FR-028 outbound Stripe writes', function () {
             ->and($stripe->requests[0]['params'])->toMatchArray([
                 'payment_intent' => 'pi_test_7',
                 'metadata' => ['order_id' => (string) $order->id],
-            ]);
+            ])
+            // Without an amount Stripe gives back everything that was paid, also when that was not the total.
+            ->not->toHaveKey('amount');
     });
 
     it('turns a Stripe API error into PAYMENT_PROVIDER_UNAVAILABLE', function () {

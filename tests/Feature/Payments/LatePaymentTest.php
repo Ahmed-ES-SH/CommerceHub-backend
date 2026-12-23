@@ -11,6 +11,8 @@ use App\Domain\Orders\Enums\OrderStatusReason;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\OrderStatusChange;
 use App\Domain\Payments\Enums\PaymentEventOutcome;
+use App\Domain\Payments\Jobs\RefundOrder;
+use Illuminate\Support\Facades\Queue;
 
 /*
  * A payment that arrives after its order expired (US-CHK-05): the order stays expired and the money
@@ -30,6 +32,7 @@ describe('US5 AC3 payment for an expired order', function () {
         int $amountCents,
     ) {
         $this->freezeSecond();
+        Queue::fake([RefundOrder::class]);
         $order = reservedOrder();
         deliverSessionEvent($order, $endingType, 'evt_ending');
 
@@ -63,7 +66,8 @@ describe('US5 AC3 payment for an expired order', function () {
         'async payment succeeded, wrong amount' => ['checkout.session.async_payment_succeeded', 12901],
     ]);
 
-    it('changes nothing when the payment is reported again', function (string $endingType) {
+    it('sends one refund job and changes nothing more when the payment is reported again', function (string $endingType) {
+        Queue::fake([RefundOrder::class]);
         $order = reservedOrder();
         deliverSessionEvent($order, $endingType, 'evt_ending');
         deliverPaidSession($order, 'evt_paid_1');
@@ -78,5 +82,7 @@ describe('US5 AC3 payment for an expired order', function () {
             ->and($order->fresh()->getAttributes())->toBe($refunding)
             ->and(OrderStatusChange::query()->count())->toBe($historyCount)
             ->and(AdminAlert::query()->count())->toBe(1);
+        Queue::assertPushedTimes(RefundOrder::class, 1);
+        Queue::assertPushed(RefundOrder::class, fn (RefundOrder $job): bool => $job->order->is($order));
     })->with('expired orders');
 });

@@ -9,6 +9,7 @@ use App\Domain\Payments\Exceptions\PaymentEventNotApplicable;
 use App\Domain\Payments\Handlers\PaymentEventHandler;
 use App\Domain\Payments\Models\PaymentEvent;
 use App\Support\SecretRedactor;
+use Closure;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Queue\Queueable;
@@ -21,8 +22,9 @@ use Throwable;
 /**
  * Applies a stored Stripe event through the handler registered for its type (research R7/R8).
  * A state mismatch is recorded as `ignored` and never retried; any other error is retried, and
- * once the tries run out the event is `failed` (NFR-OPS-1). A failed event, and a payment that was
- * ignored although no repeat explains it, raise a `webhook_processing_failed` alert.
+ * once the tries run out the event is `failed` (NFR-OPS-1) and payments:reconcile sends it again. The first
+ * failure, and a payment that was ignored although no repeat explains it, raise a
+ * `webhook_processing_failed` alert.
  */
 #[Tries(5)]
 #[Backoff(10, 30, 60, 120)]
@@ -45,14 +47,14 @@ class ProcessPaymentEvent implements ShouldQueue
 
     public function handle(): void
     {
-        if ($this->paymentEvent->outcome !== null) {
+        if ($this->paymentEvent->isFinished()) {
             return;
         }
 
         $handler = $this->handlerFor($this->paymentEvent->type);
 
         if ($handler === null) {
-            $this->recordOutcome(PaymentEventOutcome::Ignored);
+            $this->whileUnfinished(fn () => $this->recordOutcome(PaymentEventOutcome::Ignored));
 
             return;
         }
@@ -62,18 +64,12 @@ class ProcessPaymentEvent implements ShouldQueue
     }
 
     /**
-     * Runs the handler in a transaction; a state mismatch is ignored, anything else is rethrown
-     * so the queue retries it. The event row is locked and its outcome checked again first, so a
-     * second job queued by a webhook redelivery never runs the handler twice.
+     * Runs the handler; a state mismatch is ignored, anything else is rethrown so the queue retries it.
      */
     private function runHandler(PaymentEventHandler $handler): void
     {
         try {
-            DB::transaction(function () use ($handler): void {
-                if ($this->hasOutcomeUnderLock()) {
-                    return;
-                }
-
+            $this->whileUnfinished(function () use ($handler): void {
                 $handler->handle($this->paymentEvent);
                 $this->recordOutcome(PaymentEventOutcome::Processed);
             });
@@ -95,14 +91,32 @@ class ProcessPaymentEvent implements ShouldQueue
     {
         $error = SecretRedactor::redact($exception?->getMessage() ?? 'Unknown error.');
 
-        $this->paymentEvent->forceFill(['outcome' => PaymentEventOutcome::Failed, 'error' => $error])->save();
+        $this->whileUnfinished(function () use ($error): void {
+            $isFirstFailure = $this->paymentEvent->outcome === null;
+            $this->paymentEvent->forceFill(['outcome' => PaymentEventOutcome::Failed, 'error' => $error])->save();
 
-        $this->raiseAlert("failed: {$error}");
+            // An event without an order has no unique open alert, so each later failure would add one more.
+            if ($isFirstFailure) {
+                $this->raiseAlert("failed: {$error}");
+            }
+        });
     }
 
-    private function hasOutcomeUnderLock(): bool
+    /**
+     * Runs the change in a transaction, unless another try has already finished the event. The event is
+     * locked and loaded again first, so jobs for the same event never handle it twice or overwrite its outcome.
+     *
+     * @param  Closure(): void  $change
+     */
+    private function whileUnfinished(Closure $change): void
     {
-        return PaymentEvent::query()->whereKey($this->paymentEvent->id)->lockForUpdate()->value('outcome') !== null;
+        DB::transaction(function () use ($change): void {
+            $this->paymentEvent = PaymentEvent::query()->lockForUpdate()->findOrFail($this->paymentEvent->id);
+
+            if (! $this->paymentEvent->isFinished()) {
+                $change();
+            }
+        });
     }
 
     private function handlerFor(string $type): ?PaymentEventHandler
@@ -113,13 +127,19 @@ class ProcessPaymentEvent implements ShouldQueue
     }
 
     /**
-     * Runs after the handler's rollback, which would also have dropped an alert raised inside it. The
-     * alert comes before the outcome, so a crash in between repeats it instead of losing it.
+     * Runs after the handler's rollback, which would also have dropped an alert raised inside it. The alert is
+     * committed before the outcome, so a crash in between repeats it instead of losing it.
      */
     private function ignore(Throwable $exception): void
     {
         $error = SecretRedactor::redact($exception->getMessage());
 
+        $this->whileUnfinished(fn () => $this->reportIgnored($exception, $error));
+        $this->whileUnfinished(fn () => $this->recordOutcome(PaymentEventOutcome::Ignored, $error));
+    }
+
+    private function reportIgnored(Throwable $exception, string $error): void
+    {
         $isExpected = $exception instanceof PaymentEventNotApplicable && $exception->isExpected;
         $writeLog = $isExpected ? Log::info(...) : Log::error(...);
 
@@ -132,8 +152,6 @@ class ProcessPaymentEvent implements ShouldQueue
         if (! $isExpected && $this->paymentEvent->reportsPayment()) {
             $this->raiseAlert("reports a payment that was not applied to an order: {$error}");
         }
-
-        $this->recordOutcome(PaymentEventOutcome::Ignored, $error);
     }
 
     private function raiseAlert(string $problem): void

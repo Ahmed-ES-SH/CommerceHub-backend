@@ -3,6 +3,7 @@
 use App\Domain\Payments\Handlers\AsyncPaymentFailed;
 use App\Domain\Payments\Handlers\CheckoutSessionCompleted;
 use App\Domain\Payments\Handlers\CheckoutSessionExpired;
+use App\Domain\Payments\Handlers\RefundUpdated;
 
 return [
 
@@ -34,6 +35,8 @@ return [
     'checkout_lock_wait_seconds' => 10, // How long a second tab waits for the first one's payment page.
     'stale_order_grace_minutes' => 5, // Stripe's own webhook gets this long before orders:expire-stale steps in.
     'stale_order_batch_size' => 100, // Orders one run of orders:expire-stale ends at most.
+    'reconcile_min_age_minutes' => 10, // A queued job and its retries get this long before payments:reconcile steps in.
+    'reconcile_max_age_days' => 3, // payments:reconcile gives up on older events and refunds.
 
     /*
     |--------------------------------------------------------------------------
@@ -129,6 +132,9 @@ return [
         'checkout.session.async_payment_succeeded' => CheckoutSessionCompleted::class,
         'checkout.session.async_payment_failed' => AsyncPaymentFailed::class,
         'checkout.session.expired' => CheckoutSessionExpired::class,
+        'refund.created' => RefundUpdated::class,
+        'refund.updated' => RefundUpdated::class,
+        'refund.failed' => RefundUpdated::class,
     ],
 
 ];

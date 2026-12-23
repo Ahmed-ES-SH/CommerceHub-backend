@@ -272,8 +272,8 @@ rows must be legal transitions (DB).
 
 `stripe_event_id` unique; one webhook endpoint, snapshot payloads only; `livemode` must be false
 (DB); resolved refs (`object_type`, `object_id`, `order_id`, `store_id`); `payload`; `outcome`
-(`processed`/`ignored`/`failed`) with `processed_at` required for the first two (DB); `attempts`;
-`error` (no secrets).
+(`processed`/`ignored`/`failed`) with `processed_at` required for the first two (DB), which are final;
+a `failed` event can run again (`payments:reconcile`). `attempts`; `error` (no secrets).
 
 ### VendorLedgerEntry, VendorPayout (Ledger)
 

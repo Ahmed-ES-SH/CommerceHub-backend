@@ -13,6 +13,8 @@ use App\Domain\Orders\Enums\OrderStatusReason;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\OrderStatusChange;
 use App\Domain\Payments\Enums\PaymentEventOutcome;
+use App\Domain\Payments\Jobs\RefundOrder;
+use Illuminate\Support\Facades\Queue;
 
 /*
  * A payment that is not the order's total (US-CHK-05): the order is cancelled, its stock is free
@@ -22,6 +24,7 @@ use App\Domain\Payments\Enums\PaymentEventOutcome;
 describe('US5 AC4 payment of a wrong amount', function () {
     it('cancels the order, releases its stock, starts the refund and alerts once', function (string $type, array $sessionChanges) {
         $this->freezeSecond();
+        Queue::fake([RefundOrder::class]);
         $order = reservedOrder();
 
         $event = deliverPaidSession($order, sessionChanges: $sessionChanges, type: $type);
@@ -57,7 +60,8 @@ describe('US5 AC4 payment of a wrong amount', function () {
         'async payment succeeded' => ['checkout.session.async_payment_succeeded', ['amount_total' => 12899]],
     ]);
 
-    it('changes nothing for later events, whatever they report', function () {
+    it('sends one refund job and changes nothing more for later events, whatever they report', function () {
+        Queue::fake([RefundOrder::class]);
         $order = reservedOrder();
         $wrongAmount = ['amount_total' => 12899];
         deliverPaidSession($order, 'evt_paid_1', $wrongAmount);
@@ -77,5 +81,7 @@ describe('US5 AC4 payment of a wrong amount', function () {
             ->and(OrderStatusChange::query()->count())->toBe(3)
             ->and(InventoryMovement::query()->where('type', InventoryMovementType::Release)->count())->toBe(1)
             ->and(AdminAlert::query()->count())->toBe(1);
+        Queue::assertPushedTimes(RefundOrder::class, 1);
+        Queue::assertPushed(RefundOrder::class, fn (RefundOrder $job): bool => $job->order->is($order));
     });
 });

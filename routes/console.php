@@ -21,3 +21,7 @@ Schedule::command('model:prune', ['--model' => [CartMerge::class]])->daily();
 // Ends unpaid orders whose Stripe webhook never arrived. The lock ends after 15 minutes, so a run that died
 // cannot stop the next ones for a day.
 Schedule::command('orders:expire-stale')->everyFiveMinutes()->withoutOverlapping(15);
+
+// Retries payment events and refund requests whose queued job was lost or kept failing. The lock ends after 30
+// minutes, for the same reason.
+Schedule::command('payments:reconcile')->everyFifteenMinutes()->withoutOverlapping(30);

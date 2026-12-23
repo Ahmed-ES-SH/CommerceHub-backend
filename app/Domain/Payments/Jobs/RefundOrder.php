@@ -1,0 +1,73 @@
+<?php
+
+namespace App\Domain\Payments\Jobs;
+
+use App\Domain\Alerts\Actions\RaiseAdminAlert;
+use App\Domain\Alerts\Enums\AdminAlertType;
+use App\Domain\Orders\Enums\PaymentStatus;
+use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Data\RefundRequest;
+use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
+use App\Domain\Payments\StripeGateway;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Attributes\Backoff;
+use Illuminate\Queue\Attributes\Tries;
+
+/**
+ * Asks Stripe to give an order's payment back (FR-032). Safe to send more than once: the request keeps one
+ * key per order, and an order that no longer needs it is left alone. Only Stripe's refund events change the
+ * payment status (RefundUpdated), so a request that keeps failing leaves the order `refund_pending`.
+ */
+#[Tries(5)]
+#[Backoff(10, 30, 60, 120)]
+class RefundOrder implements ShouldQueue
+{
+    use Queueable;
+
+    public function __construct(public Order $order)
+    {
+        $this->afterCommit();
+    }
+
+    /**
+     * @throws PaymentProviderUnavailable
+     */
+    public function handle(StripeGateway $stripe): void
+    {
+        if (! $this->needsRefundRequest()) {
+            return;
+        }
+
+        $refundId = $stripe->createRefund(RefundRequest::forOrder($this->order));
+
+        // A webhook may have saved the refund while Stripe was answering.
+        Order::query()
+            ->whereKey($this->order->id)
+            ->whereNull('stripe_refund_id')
+            ->update(['stripe_refund_id' => $refundId]);
+    }
+
+    /**
+     * Called by the queue once every try has failed.
+     */
+    public function failed(): void
+    {
+        if (! $this->needsRefundRequest()) {
+            return;
+        }
+
+        app(RaiseAdminAlert::class)->handle(
+            AdminAlertType::RefundFailed,
+            "Order {$this->order->number}: the refund request to Stripe keeps failing. Stripe may have made the refund, so check there before you refund by hand.",
+            order: $this->order,
+        );
+    }
+
+    private function needsRefundRequest(): bool
+    {
+        $this->order->refresh();
+
+        return $this->order->payment_status === PaymentStatus::RefundPending && $this->order->stripe_refund_id === null;
+    }
+}
