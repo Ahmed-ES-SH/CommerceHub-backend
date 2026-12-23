@@ -78,7 +78,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 422 | `COUPON_ALREADY_USED` | Same customer already holds this coupon |
 | 422 | `STORE_ALREADY_EXISTS` | User already owns a store |
 | 422 | `INSUFFICIENT_BALANCE` | Payout larger than the store's available balance |
-| 429 | `TOO_MANY_REQUESTS` | Throttle hit, or the same checkout is still being prepared (`Retry-After: 5`) |
+| 429 | `TOO_MANY_REQUESTS` | Throttle hit, or a checkout to try again in a moment (`Retry-After: 5`): the same one is still being prepared, or its order ended while the payment page was being opened |
 | 429 | `RESUBMIT_LIMIT_REACHED` | More than 3 resubmissions in 24 h (`Retry-After`: seconds until the next one works) |
 | 502 | `PAYMENT_PROVIDER_UNAVAILABLE` | Stripe call failed at checkout; reservation released |
 

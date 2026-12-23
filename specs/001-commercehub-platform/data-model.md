@@ -46,11 +46,15 @@ tasks.md call the same items P1 and P2.
   hashed; `demo_role` only when `is_demo` (DB `users_demo_role_flag_check`); one user per demo role
   (DB `users_demo_role_unique`).
 - **Seeded people**: `is_demo = true` with `demo_role = null` (the DB allows it). `is_demo` therefore
-  means "not a real person"; `demo_role` names the three accounts anyone can sign in with.
+  means "not a real person"; `demo_role` names the three accounts anyone can sign in with. The owners of
+  the sample catalogue's stores (`<slug>@seed.commercehub.test`) are seeded people.
+- **Platform admins** (App): `admin:grant {email}` sets `is_platform_admin` (contracts/admin.md). It
+  refuses `is_demo` accounts and unconfirmed emails. The demo admin comes from `DemoAccountsSeeder`,
+  which runs only in local and testing.
 - **Email confirmation** (App): `email_verified_at` is null after registration and after an email
   change. The 6-digit code is stored hashed in the cache for 15 minutes, one per user; a new code
-  replaces the old one, it confirms only the address it was sent to, and 5 wrong tries end it. No
-  role or rule depends on `email_verified_at`.
+  replaces the old one, it confirms only the address it was sent to, and 5 wrong tries end it. Only
+  `admin:grant` depends on `email_verified_at`; no other role or rule does.
 - **Password reset** (App): Laravel's broker with `password_reset_tokens`, 30 minutes, single use.
 - **Sessions**: a password change deletes the user's other tokens; a reset deletes all of them.
 - **Relations**: `hasOne Store` (via `owner_id`), `hasMany CartItem`, `hasMany Order`,
@@ -94,11 +98,13 @@ tasks.md call the same items P1 and P2.
 | `pending` | `active` | admin | revalidate home + store; approval email (P1) |
 | `pending` | `rejected` | admin (reason required) | rejection email (P1) |
 | `rejected` | `pending` | vendor (resubmit; max 3 per 24 h counted from history, each counted until 24 h after it) | `submitted_at = now()` |
-| `active` | `suspended` | admin (reason required, ≤ 1000) | expire pending orders (`STORE_SUSPENDED`), revalidate; no email |
+| `active` | `suspended` | admin (reason required, ≤ 1000) | one queued job per pending order closes its page and expires it (`STORE_SUSPENDED`), revalidate; no email |
 | `suspended` | `active` | admin | revalidate; no email |
 
 All changes go through `Stores\Actions\ChangeStoreStatus`, which updates `stores` and inserts one
-`store_status_history` row in one transaction. DB `store_status_history_transition_check` rejects
+`store_status_history` row in one transaction. It refuses a rejection or a suspension without a reason
+for every caller (DB checks only the rejection). Unpaid orders are looked up after the commit: an order
+is never locked while the store is, because a payment locks them the other way round. DB `store_status_history_transition_check` rejects
 any other pair.
 
 ### StorePage (StorePages)
@@ -237,6 +243,8 @@ A guest cart merge that was already done, so a retry does not add the quantities
 | `confirmed` | `cancelled` | customer / vendor / admin | `CUSTOMER_CANCELLED`, `VENDOR_CANCELLED`, `ADMIN_CANCELLED` |
 
 `expired` and `cancelled` are terminal. Mirrors the DB trigger exactly (unit-tested matrix).
+`STORE_SUSPENDED` comes from the suspension job, and from a `checkout.session.expired` event of an
+order whose store is suspended.
 
 #### Payment status axis (`PaymentStatus`)
 
@@ -254,13 +262,13 @@ sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
 
 | Flow | Before transaction | In one transaction | After commit |
 |---|---|---|---|
-| Start checkout | load cart, compute hash and total; reuse the pending order when both are unchanged; check `FRONTEND_URL` and `STRIPE_PMC_ID`; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url; on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
-| Abandon | Stripe expire session (409 `ORDER_ALREADY_PAID` if complete) | release stock, release coupon, `expired`/`CUSTOMER_ABANDONED`, history | revalidate nothing |
+| Start checkout | load cart, compute hash and total; reuse the pending order when both are unchanged; check `FRONTEND_URL` and `STRIPE_PMC_ID`; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url under the order's lock, even if the order ended meanwhile (then no address is given out); on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
+| Abandon | Stripe expire session (409 `ORDER_ALREADY_PAID` if complete) | lock order; if a page was saved since it was read, stop, close that page and run again; release stock, release coupon, `expired`/`CUSTOMER_ABANDONED`, history | revalidate nothing |
 | Session completed (pending, amount OK) | — | lock order, commit stock, `confirmed`/`paid`, clear cart rows, history with `payment_event_id` | confirmation email (P1) |
 | Session completed (pending, amount mismatch) | — | lock, release stock, `cancelled`, `paid → refund_pending`, history (`AMOUNT_MISMATCH`); coupon stays consumed (released only on `expired`, FR-035) | refund job, alert `auto_refund_amount_mismatch` |
 | Session completed (order expired) | — | lock, `paid → refund_pending` (status stays `expired`), history (`ORDER_NOT_PAYABLE`) | refund job, alert `auto_refund_order_not_payable` |
 | Session expired / async failed | — | release stock, release coupon, `expired` with reason | — |
-| Store suspended | Stripe expire each pending session (queued job per order) | per order: release, release coupon, `expired`/`STORE_SUSPENDED` | revalidate |
+| Store suspended | after the suspension's commit: one queued job per pending order (5 tries), which first expires its Stripe session | per order, as for Abandon: release, release coupon, `expired`/`STORE_SUSPENDED` | revalidate |
 | Cancel paid order (P1) | — | `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`); no email yet |
 | Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`); a late failure moves `refunded` to `refund_failed` | refund email on success; alert `refund_failed` and "refund delayed" email on failure. Never a ledger entry |
 
@@ -332,8 +340,8 @@ When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of 
 | Email | first letter and dots, `o•••@•••` |
 | Address and phone | `city` and `country` only |
 
-- Covers users, store owners, customers, the people who resolved alerts or recorded payouts,
-  subscribers and the CSV export (there without the unsubscribe link). A subscriber without an account
+- Covers users, store owners, customers, the people in a store's status history, the people who
+  resolved alerts or recorded payouts, subscribers and the CSV export (there without the unsubscribe link). A subscriber without an account
   counts as seeded only with an `@example.com` address.
 - An order placed with one of the three demo logins keeps its address hidden too, because a visitor may
   have typed a real one. That includes the person who is signed in with that login, the demo customer

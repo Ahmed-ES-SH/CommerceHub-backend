@@ -67,11 +67,17 @@ Starting a checkout:
   Stripe receives the request, so exactly 30 could be refused.
 - **`ORDER_ALREADY_PAID`:** the older pending order was just paid. `details.order_number` is that order,
   always the shopper's own.
-- **`429`:** either the limit was reached, or another request is still preparing this checkout. Both
-  send `Retry-After`, the second one always `5`; trying again then returns that request's order.
+- **Order ended while its page was being opened** (the store was suspended, or the order was ended
+  meanwhile): the page's address is not given out. The page's id is still saved, so a payment on it is
+  refunded. The answer is `404 STORE_UNAVAILABLE` when the store can no longer sell, otherwise `429`
+  with `Retry-After: 5`; trying again then makes a new order.
+- **`429`:** the limit was reached, another request is still preparing this checkout, or the case
+  above. All send `Retry-After`, the last two always `5`. After the second one, trying again returns
+  that request's order.
 
 Abandoning an order closes its payment page first, then ends the order and frees its stock:
 
+- A page that was still being opened when the order was read is closed too, before the order ends.
 - An order that has already expired is returned as it is (`200`), so asking twice is safe.
 - `ORDER_ALREADY_PAID`: the shopper paid before the page could be closed. The payment wins and the order
   keeps its state.
