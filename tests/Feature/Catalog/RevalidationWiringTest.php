@@ -4,6 +4,7 @@ use App\Domain\Catalog\Actions\AddProductImage;
 use App\Domain\Catalog\Actions\AddVariant;
 use App\Domain\Catalog\Actions\DeleteProduct;
 use App\Domain\Catalog\Actions\DeleteProductImage;
+use App\Domain\Catalog\Actions\RenameProductOptions;
 use App\Domain\Catalog\Actions\UpdateProduct;
 use App\Domain\Catalog\Actions\UpdateVariant;
 use App\Domain\Catalog\Models\Product;
@@ -52,6 +53,19 @@ function revalidationProductStockChange(): array
 }
 
 /**
+ * Builds a product with one variant and returns its store with an option rename to run.
+ *
+ * @return array{Store, Closure(): mixed}
+ */
+function revalidationOptionRename(): array
+{
+    $product = Product::factory()->active()->create();
+    ProductVariant::factory()->for($product)->create(['attributes' => ['Color' => 'Red'], 'options_signature' => 'color:red']);
+
+    return [$product->store, fn () => app(RenameProductOptions::class)->handle($product, $product->store, [['from' => 'Color', 'to' => 'Tone']])];
+}
+
+/**
  * Builds an active store and returns it with the suspension to run.
  *
  * @return array{Store, Closure(): mixed}
@@ -81,6 +95,7 @@ describe('US4 AC3 FR-016 NFR-TEN-5 storefront revalidation wiring', function () 
     })->with([
         'variant price change' => [fn (): array => revalidationVariantPriceChange()],
         'product stock change' => [fn (): array => revalidationProductStockChange()],
+        'option names renamed' => [fn (): array => revalidationOptionRename()],
         'product archived by status' => [function (): array {
             $product = Product::factory()->active()->create();
 
@@ -153,6 +168,7 @@ describe('US4 AC3 FR-016 NFR-TEN-5 storefront revalidation wiring', function () 
     })->with([
         'variant price change' => [fn (): array => revalidationVariantPriceChange()],
         'product stock change' => [fn (): array => revalidationProductStockChange()],
+        'option names renamed' => [fn (): array => revalidationOptionRename()],
         'store suspension' => [fn (): array => revalidationStoreSuspension()],
     ]);
 });

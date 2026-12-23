@@ -106,6 +106,7 @@ the admin form calls it "Note for the store".
 | `PATCH /api/vendor/products/{id}/variants/{variantId}` | `{ sku?, attributes?, price_cents?, compare_at_price_cents?, position?, status?, store_id? }` (no stock fields) | `Variant` | `422` (incl. archiving the last active variant of an active product), `404`, `409 STORE_CHANGED` | US-CAT-01, US-CAT-03 |
 | `POST /api/vendor/variants/{variantId}/stock-adjustments` | `{ delta (≠ 0), note, store_id? }` | `Variant` | `422` would go below reserved/0, `404`, `409 STORE_CHANGED` | US-CAT-03 AC1 |
 | `POST /api/vendor/products/{id}/stock-adjustments` | `{ changes: [{ variant_id, delta, on_hand_seen }], note?, store_id? }` (below) | `StockRow[]` | `422`, `404`, `409 STOCK_CHANGED`, `409 STORE_CHANGED` | US-CAT-03 AC1 |
+| `POST /api/vendor/products/{id}/option-renames` | `{ renames: [{ from, to }], store_id? }` (below) | `VendorProduct` | `422`, `404`, `409 PRODUCT_BUSY`, `409 STORE_CHANGED` | US-CAT-01 |
 | `POST /api/vendor/products/{id}/images` | multipart `image` (≤ 4 MB, jpeg/png/webp by content), `alt_text?`, `store_id?` | `201 Image` | `422` type/size/spoofed, or a 9th image; `404`, `409 STORE_CHANGED` | US-CAT-02 |
 | `PATCH /api/vendor/products/{id}/images/{imageId}` | `{ alt_text?, sort_order?, store_id? }` | `Image` | `422`, `404`, `409 STORE_CHANGED` | US-CAT-02 |
 | `DELETE /api/vendor/products/{id}/images/{imageId}` | `{ store_id? }` | `204` (files deleted after commit) | `404`, `409 STORE_CHANGED` | US-CAT-02 |
@@ -238,6 +239,34 @@ The success answer is `200 { data: StockRow[] }`: the changed variants, by `vari
   }
 }
 ```
+
+### Renaming a product's option names
+
+An option name is a key of `attributes`. `POST /api/vendor/products/{id}/option-renames` renames
+names on every variant of the product, archived ones too, in one transaction: all of them or none.
+Values don't change and `options_signature` is built again. One variant `PATCH` at a time can't do
+this for a product with 3 option names: each is refused for the old names the other variants carry.
+
+| Field | Rules |
+|---|---|
+| `renames` | required list of 1 to 3 entries |
+| `renames.*.from` | required: an option name of at least one variant of this product, active or archived |
+| `renames.*.to` | required: 1 to 50 characters without `:` or `|` |
+
+Names are compared without surrounding spaces and ignoring case, as everywhere else. No `from` may
+be listed twice, and no `to`. A `to` may not be a name the product already has, unless this request
+renames that one away: swapping two names (`A` to `B` and `B` to `A`) and changing only the case
+(`color` to `Color`) both work.
+
+- `422 VALIDATION_FAILED`, on `renames`, `renames.N.from` or `renames.N.to`: a rule above is broken,
+  or `to` would make a variant's `options_signature` longer than 255 characters.
+- `404 NOT_FOUND`: the product isn't the store's.
+- `409 PRODUCT_BUSY`: another change holds one of the product's variants, such as a checkout, a cart
+  change or a stock change. Nothing changed, and sending it again in a moment works. The server has
+  already tried 3 times, 100 ms apart. It never waits for a variant, so a rename can't make a
+  checkout fail.
+
+The success answer is `200 VendorProduct`.
 
 ### Stock movements
 

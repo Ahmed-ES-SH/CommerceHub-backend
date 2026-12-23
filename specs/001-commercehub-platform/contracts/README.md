@@ -74,6 +74,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |
 | 409 | `PRODUCT_IN_ORDERS` | A product with an order, in any status, cannot be deleted; archive it instead |
 | 409 | `STOCK_CHANGED` | A product's stock change no longer matches the stock; `details.variants` holds the current numbers and nothing changed |
+| 409 | `PRODUCT_BUSY` | A product's option names can't be renamed while another change holds one of its variants; nothing changed, so try again in a moment |
 | 422 | `VALIDATION_FAILED` | Form Request failure |
 | 422 | `CODE_INVALID` | Wrong email code, tries left |
 | 422 | `CODE_EXPIRED` | The email code can no longer be used; ask for a new one |

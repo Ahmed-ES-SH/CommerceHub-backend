@@ -174,6 +174,8 @@ any other pair.
 - **Archived variants keep their keys**: the unique `(product_id, options_signature)` and
   `(store_id, sku)` also cover them. A removed option combination is brought back by making its
   archived variant active again, not by adding a new one, and its SKU stays taken in the store.
+- **Renaming an option name** applies to every variant of the product, archived ones too, so a
+  variant made active again carries the current names (vendor.md §Renaming a product's option names).
 - **Availability** = `on_hand − reserved` for active variants of active products in sellable stores.
 
 ### ProductImage (Catalog)

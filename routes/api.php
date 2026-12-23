@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\Vendor\BalanceController;
 use App\Http\Controllers\Api\Vendor\InventoryMovementController;
 use App\Http\Controllers\Api\Vendor\ProductController;
 use App\Http\Controllers\Api\Vendor\ProductImageController;
+use App\Http\Controllers\Api\Vendor\ProductOptionRenameController;
 use App\Http\Controllers\Api\Vendor\ProductStockAdjustmentController;
 use App\Http\Controllers\Api\Vendor\StockAdjustmentController;
 use App\Http\Controllers\Api\Vendor\StoreController as VendorStoreController;
@@ -115,6 +116,8 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
                 ->whereNumber('product')->whereNumber('variantId')->name('products.variants.update');
             Route::post('products/{product}/stock-adjustments', [ProductStockAdjustmentController::class, 'store'])
                 ->whereNumber('product')->name('products.stock-adjustments.store');
+            Route::post('products/{product}/option-renames', [ProductOptionRenameController::class, 'store'])
+                ->whereNumber('product')->name('products.option-renames.store');
             Route::post('variants/{variantId}/stock-adjustments', [StockAdjustmentController::class, 'store'])
                 ->whereNumber('variantId')->name('variants.stock-adjustments.store');
         });

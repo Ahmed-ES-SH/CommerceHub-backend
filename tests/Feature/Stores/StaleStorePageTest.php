@@ -64,14 +64,16 @@ it('rejects a store id that is not an integer with 422', function () {
 });
 
 /**
- * A product of the store with one variant holding stock and one photo, returned as the variant.
+ * A product of the store with one variant holding an option and stock, and one photo, returned as the variant.
  */
 function catalogVariantOf(Store $store): ProductVariant
 {
     $product = Product::factory()->for($store)->create();
     ProductImage::factory()->for($product)->create();
 
-    return ProductVariant::factory()->for($product)->withStock(3)->create()->setRelation('product', $product);
+    return ProductVariant::factory()->for($product)->withStock(3)
+        ->create(['attributes' => ['Color' => 'Red'], 'options_signature' => 'color:red'])
+        ->setRelation('product', $product);
 }
 
 function catalogUri(string $template, ProductVariant $variant): string
@@ -123,6 +125,10 @@ dataset('catalog changes', [
     'stock change of a product' => ['postJson', '/api/vendor/products/{product}/stock-adjustments', fn (ProductVariant $variant, int $storeId) => [
         'store_id' => $storeId,
         'changes' => [['variant_id' => $variant->id, 'delta' => 1, 'on_hand_seen' => 3]],
+    ]],
+    'option rename' => ['postJson', '/api/vendor/products/{product}/option-renames', fn (ProductVariant $variant, int $storeId) => [
+        'store_id' => $storeId,
+        'renames' => [['from' => 'Color', 'to' => 'Tone']],
     ]],
 ]);
 
