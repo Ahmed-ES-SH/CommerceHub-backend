@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\BlockDemoMutations;
 use App\Http\Middleware\EnsurePlatformAdmin;
 use App\Http\Middleware\EnsureSameStore;
 use App\Http\Middleware\EnsureStoreWritable;
@@ -24,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'bff' => TrustBffClient::class,
             'vendor' => EnsureVendor::class,
             'admin' => EnsurePlatformAdmin::class,
+            'demo.readonly' => BlockDemoMutations::class,
             'store.writable' => EnsureStoreWritable::class,
             'store.same' => EnsureSameStore::class,
         ]);
@@ -34,11 +36,13 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // The BFF check comes before authentication and throttling (which needs the client IP), and
         // the store must be bound (EnsureVendor, after authentication) before EnsureStoreWritable
-        // reads it.
+        // reads it. The demo block follows the admin check and, like it, comes before route model
+        // binding, so it refuses a change whatever record the request names.
         $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: TrustBffClient::class);
         $middleware->appendToPriorityList(after: AuthenticatesRequests::class, append: EnsureVendor::class);
         $middleware->appendToPriorityList(after: EnsureVendor::class, append: EnsurePlatformAdmin::class);
         $middleware->appendToPriorityList(after: EnsurePlatformAdmin::class, append: EnsureStoreWritable::class);
+        $middleware->appendToPriorityList(after: EnsurePlatformAdmin::class, append: BlockDemoMutations::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

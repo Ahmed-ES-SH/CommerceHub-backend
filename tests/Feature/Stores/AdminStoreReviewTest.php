@@ -17,7 +17,9 @@ describe('US-STORE-02 FR-006 admin review', function () {
         ])->assertOk()
             ->assertJsonPath('data.status', 'active')
             ->assertJsonPath('data.owner.id', $store->owner_id)
-            ->assertJsonPath('data.reviewed_by', $admin->id);
+            ->assertJsonPath('data.history.0.actor', ['kind' => 'admin', 'name' => $admin->name]);
+
+        expect($store->fresh()->reviewed_by)->toBe($admin->id);
     });
 
     it('rejects a pending store with a reason', function () {
@@ -31,6 +33,21 @@ describe('US-STORE-02 FR-006 admin review', function () {
             ->assertJsonPath('data.status', 'rejected')
             ->assertJsonPath('data.rejection_reason', 'Incomplete details');
     });
+
+    it('answers a decision with the same shape as the store details', function (string $action, array $payload) {
+        $admin = User::factory()->platformAdmin()->create();
+        $store = Store::factory()->pending()->create();
+
+        $decided = $this->actingAs($admin)->postJson("/api/admin/stores/{$store->id}/{$action}", [
+            ...$payload,
+            'updated_at' => $store->updated_at->toIso8601String(),
+        ])->assertOk();
+
+        expect($decided->json('data'))->toEqual($this->getJson("/api/admin/stores/{$store->id}")->json('data'));
+    })->with([
+        'approval' => ['approve', []],
+        'rejection' => ['reject', ['reason' => 'Incomplete details']],
+    ]);
 
     it('validates rejection reason', function (array $payload) {
         $admin = User::factory()->platformAdmin()->create();

@@ -17,8 +17,9 @@ use RuntimeException;
  * fields and reactivates a suspended demo store. It undoes nothing else: it fails on a rejected demo
  * store or when another store took the `demo-store` slug, and keeps a store the demo customer opened.
  *
- * It refuses to run outside local and testing: the passwords are public and the demo restrictions
- * (T162) are not built, so anywhere else it would publish a working admin login.
+ * It refuses to run outside local and testing: the passwords are public, and not every demo limit is
+ * built. The demo admin can only read, but RestrictDemoAccount (T162) and the nightly reset are still
+ * to come.
  */
 class DemoAccountsSeeder extends Seeder
 {

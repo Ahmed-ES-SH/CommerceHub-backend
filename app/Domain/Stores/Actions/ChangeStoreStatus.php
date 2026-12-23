@@ -3,8 +3,11 @@
 namespace App\Domain\Stores\Actions;
 
 use App\Domain\Identity\Models\User;
+use App\Domain\Orders\Enums\OrderStatus;
+use App\Domain\Orders\Models\Order;
 use App\Domain\Stores\Enums\StoreActorType;
 use App\Domain\Stores\Enums\StoreStatus;
+use App\Domain\Stores\Jobs\ExpireSuspendedStoreOrder;
 use App\Domain\Stores\Models\Store;
 use App\Domain\Stores\Models\StoreStatusChange;
 use App\Support\ApiException;
@@ -16,14 +19,17 @@ use Illuminate\Support\Facades\DB;
 /**
  * The only writer of a store's status (FR-006, constitution IV). Locks the store, checks the state
  * machine, updates the review columns and writes one `store_status_history` row in one
- * transaction; storefront revalidation is queued after commit when the store enters or leaves
- * `active`. New stores get their initial null → pending row from recordCreation().
+ * transaction. After the commit, storefront revalidation is queued when the store enters or leaves
+ * `active`, and a suspension queues one job to end each unpaid order. New stores get their initial
+ * null → pending row from recordCreation().
  */
 class ChangeStoreStatus
 {
     /**
      * @param  CarbonInterface|null  $expectedUpdatedAt  the moment the admin read the store; when given
      *                                                   and the locked row moved on, the change is refused
+     * @param  StoreStatus|null  $expectedStatus  the only status an action narrower than the state
+     *                                            machine may start from
      *
      * @throws ApiException ILLEGAL_TRANSITION, STORE_CHANGED or VALIDATION_FAILED
      */
@@ -34,14 +40,15 @@ class ChangeStoreStatus
         ?User $actor = null,
         ?string $reason = null,
         ?CarbonInterface $expectedUpdatedAt = null,
+        ?StoreStatus $expectedStatus = null,
     ): Store {
-        DB::transaction(function () use ($store, $to, $actorType, $actor, $reason, $expectedUpdatedAt): void {
+        DB::transaction(function () use ($store, $to, $actorType, $actor, $reason, $expectedUpdatedAt, $expectedStatus): void {
             $locked = Store::query()->lockForUpdate()->findOrFail($store->id);
             $from = $locked->status;
 
             $normalizedReason = filled($reason) ? trim($reason) : null;
 
-            $this->validateTransition($locked, $to);
+            $this->validateTransition($locked, $to, $expectedStatus);
             $this->validateStoreUnchanged($locked, $expectedUpdatedAt);
             $this->validateReason($to, $normalizedReason);
             $this->updateStoreColumns($locked, $to, $actor, $normalizedReason);
@@ -57,6 +64,7 @@ class ChangeStoreStatus
             ]);
 
             $this->revalidateIfNeeded($locked, $from, $to);
+            $this->endUnpaidOrdersIfSuspended($locked, $to);
         });
 
         return $store->refresh();
@@ -88,9 +96,11 @@ class ChangeStoreStatus
     /**
      * @throws ApiException ILLEGAL_TRANSITION
      */
-    private function validateTransition(Store $store, StoreStatus $to): void
+    private function validateTransition(Store $store, StoreStatus $to, ?StoreStatus $expectedStatus): void
     {
-        if (! $store->status->canTransitionTo($to)) {
+        $isExpectedStart = $expectedStatus === null || $store->status === $expectedStatus;
+
+        if (! $isExpectedStart || ! $store->status->canTransitionTo($to)) {
             throw new ApiException(
                 ErrorCode::IllegalTransition,
                 "Store {$store->id}: status cannot move from {$store->status->value} to {$to->value}.",
@@ -127,8 +137,8 @@ class ChangeStoreStatus
      */
     private function validateReason(StoreStatus $to, ?string $reason): void
     {
-        if ($to === StoreStatus::Rejected && $reason === null) {
-            throw new ApiException(ErrorCode::ValidationFailed, 'A rejection needs a reason.');
+        if (in_array($to, [StoreStatus::Rejected, StoreStatus::Suspended], true) && $reason === null) {
+            throw new ApiException(ErrorCode::ValidationFailed, 'A rejection or a suspension needs a reason.');
         }
     }
 
@@ -177,5 +187,23 @@ class ChangeStoreStatus
                 dispatch(RevalidateStorefront::forPlatformHome());
             });
         }
+    }
+
+    /**
+     * After the commit, because the jobs call Stripe and lock orders, and neither may happen while
+     * the store is locked: a payment locks the order first and then needs the store.
+     */
+    private function endUnpaidOrdersIfSuspended(Store $store, StoreStatus $to): void
+    {
+        if ($to !== StoreStatus::Suspended) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($store): void {
+            $store->orders()
+                ->where('status', OrderStatus::PendingPayment)
+                ->get()
+                ->each(fn (Order $order) => ExpireSuspendedStoreOrder::dispatch($order));
+        });
     }
 }

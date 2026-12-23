@@ -36,7 +36,8 @@ use RuntimeException;
  * A shopper has at most one pending order per store. An unchanged cart at an unchanged total gets the
  * same order back; any other replaces it. The lock makes a second tab wait for the first one's
  * payment page; `orders_one_pending_per_store` still holds if the lock is lost. Stripe is called only
- * before or after the transaction that creates the order.
+ * before or after the transaction that creates the order. An order that ended while Stripe was
+ * opening its page keeps the page's id, but the address is not given out.
  */
 class StartCheckout
 {
@@ -211,6 +212,7 @@ class StartCheckout
      * is released before the error reaches the shopper.
      *
      * @throws PaymentProviderUnavailable
+     * @throws ApiException STORE_UNAVAILABLE or TOO_MANY_REQUESTS when the order ended meanwhile
      */
     private function openPaymentPage(Order $order, CheckoutPages $pages, string $paymentMethodConfigurationId): Order
     {
@@ -224,12 +226,45 @@ class StartCheckout
             throw $exception;
         }
 
-        $order->update([
+        $savedOrder = $this->savePaymentPage($order, [
             'stripe_checkout_session_id' => $session['id'],
             'checkout_url' => $session['url'],
             'reserved_until' => $request->expiresAt,
         ]);
 
-        return $order;
+        if ($savedOrder->status !== OrderStatus::PendingPayment) {
+            throw $this->refusalForEndedOrder($savedOrder);
+        }
+
+        return $savedOrder;
+    }
+
+    /**
+     * Saves the page under the order's lock, also when the order ended while Stripe was answering:
+     * a late payment is only refunded when the session is known. Whoever ends the order under the
+     * same lock therefore sees either no page yet or this one.
+     *
+     * @param  array<string, mixed>  $page
+     * @return Order the order as it is now
+     */
+    private function savePaymentPage(Order $order, array $page): Order
+    {
+        return DB::transaction(function () use ($order, $page): Order {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $locked->update($page);
+
+            return $locked;
+        });
+    }
+
+    /**
+     * The store is read again: it may have been suspended since this request found it sellable.
+     * A store that still sells means that trying again works.
+     */
+    private function refusalForEndedOrder(Order $order): ApiException
+    {
+        $store = Store::query()->findOrFail($order->store_id);
+
+        return $store->canSell() ? new CheckoutInProgress : new StoreUnavailable($store);
     }
 }

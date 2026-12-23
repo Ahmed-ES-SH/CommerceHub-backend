@@ -86,16 +86,23 @@ describe('FR-006 ChangeStoreStatus', function () {
         'resubmission clears review and keeps rejection reason' => [StoreStatus::Rejected, StoreStatus::Pending, 'The store description is incomplete.', false, true],
     ]);
 
-    it('refuses rejection without a non-blank reason and writes nothing (US6 AC2)', function (?string $reason) {
-        $store = Store::factory()->pending()->create();
+    it('refuses a rejection or a suspension without a non-blank reason and writes nothing (US6 AC2)', function (
+        StoreStatus $from,
+        StoreStatus $to,
+        ?string $reason,
+    ) {
+        $store = storeAtStatus($from);
         $originalAttributes = $store->fresh()->getAttributes();
 
-        expect(fn () => app(ChangeStoreStatus::class)->handle($store, StoreStatus::Rejected, StoreActorType::Admin, reason: $reason))
+        expect(fn () => app(ChangeStoreStatus::class)->handle($store, $to, StoreActorType::System, reason: $reason))
             ->toThrow(fn (ApiException $exception) => expect($exception->errorCode)->toBe(ErrorCode::ValidationFailed));
 
         expect($store->fresh()->getAttributes())->toBe($originalAttributes)
             ->and(StoreStatusChange::query()->count())->toBe(0);
-    })->with([null, '   ']);
+    })->with([
+        'rejection' => [StoreStatus::Pending, StoreStatus::Rejected],
+        'suspension' => [StoreStatus::Active, StoreStatus::Suspended],
+    ])->with(['no reason' => [null], 'a blank reason' => ['   ']]);
 
     it('stores the trimmed rejection reason and writes one history row (US6 AC2)', function () {
         $store = Store::factory()->pending()->create();
@@ -219,7 +226,7 @@ describe('FR-006 ChangeStoreStatus', function () {
         Queue::fake([RevalidateStorefront::class]);
         $store = storeAtStatus($from);
 
-        app(ChangeStoreStatus::class)->handle($store, $to, StoreActorType::Admin);
+        app(ChangeStoreStatus::class)->handle($store, $to, StoreActorType::Admin, reason: 'Policy review');
 
         Queue::assertPushed(RevalidateStorefront::class, fn (RevalidateStorefront $job) => $job->target === "store:{$store->id}"
             && $job->tags === ["store:{$store->id}"]);

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Demo\Support;
 
+use App\Domain\Identity\Enums\DemoRole;
 use App\Domain\Identity\Models\User;
 
 /**
@@ -31,15 +32,47 @@ final class PersonalDataMask
         }
 
         return [
-            'recipient_name' => self::name($address['recipient_name']),
+            'recipient_name' => self::hiddenName($address['recipient_name']),
             ...array_intersect_key($address, array_flip(self::VisibleAddressParts)),
         ];
     }
 
     /**
+     * The person's name as the viewer may see it.
+     */
+    public static function name(User $viewer, User $person): string
+    {
+        return self::hides($viewer, $person) ? self::hiddenName($person->name) : $person->name;
+    }
+
+    /**
+     * The person's email as the viewer may see it; a hidden one looks like `o•••@•••`.
+     */
+    public static function email(User $viewer, User $person): string
+    {
+        return self::hides($viewer, $person)
+            ? mb_substr($person->email, 0, 1).self::Dots.'@'.self::Dots
+            : $person->email;
+    }
+
+    public static function hides(User $viewer, User $person): bool
+    {
+        return self::hidesRealPeople($viewer) && ! $person->is_demo;
+    }
+
+    /**
+     * Whether everyone who is not `is_demo` is hidden from the viewer. A search has to ask this too,
+     * so that it never matches what the viewer may not see.
+     */
+    public static function hidesRealPeople(User $viewer): bool
+    {
+        return in_array($viewer->demo_role, [DemoRole::Admin, DemoRole::Vendor], true);
+    }
+
+    /**
      * The first letter of each word and dots, for example `O••• K•••`.
      */
-    private static function name(string $name): string
+    private static function hiddenName(string $name): string
     {
         $words = preg_split('/\s+/u', $name, flags: PREG_SPLIT_NO_EMPTY);
 
