@@ -7,12 +7,14 @@ use App\Domain\Alerts\Models\AdminAlert;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Models\PaymentEvent;
 use App\Support\SecretRedactor;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The only way to raise an admin alert (FR-038). It runs after the surrounding transaction
  * commits, so a rolled-back change never alerts, and `admin_alerts_open_unique` turns a repeat of
- * an open (type, order) alert into a no-op.
+ * an open (type, order) alert into a no-op. A new alert also writes one error line to the log.
  */
 class RaiseAdminAlert
 {
@@ -39,6 +41,20 @@ class RaiseAdminAlert
             'updated_at' => now(),
         ];
 
-        DB::afterCommit(fn () => AdminAlert::query()->insertOrIgnore($row));
+        DB::afterCommit(fn () => $this->store($row));
+    }
+
+    /**
+     * Logs the type and ids only: a message can quote an error that contains personal data.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function store(array $row): void
+    {
+        $isNew = AdminAlert::query()->insertOrIgnore($row) > 0;
+
+        if ($isNew) {
+            Log::error('Raised an admin alert.', Arr::only($row, ['type', 'order_id', 'store_id', 'payment_event_id']));
+        }
     }
 }

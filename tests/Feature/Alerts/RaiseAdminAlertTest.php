@@ -5,6 +5,7 @@ use App\Domain\Alerts\Enums\AdminAlertType;
 use App\Domain\Alerts\Models\AdminAlert;
 use App\Domain\Orders\Models\Order;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /*
  * Alerts are raised after commit, deduplicated per (type, order) while open, and never carry
@@ -33,6 +34,21 @@ describe('FR-038 RaiseAdminAlert', function () {
         $raiseAdminAlert->handle(AdminAlertType::RefundFailed, 'Refund failed again.', order: $order);
 
         expect(AdminAlert::query()->whereNull('resolved_at')->value('message'))->toBe('Refund failed again.');
+    });
+
+    it('writes one error line for a new alert, with ids and without the message, and none for a repeat', function () {
+        Log::spy();
+        $order = Order::factory()->create();
+        $raiseAdminAlert = app(RaiseAdminAlert::class);
+
+        $raiseAdminAlert->handle(AdminAlertType::RefundFailed, 'Refund to Mona Adel failed.', order: $order);
+        $raiseAdminAlert->handle(AdminAlertType::RefundFailed, 'Refund to Mona Adel failed.', order: $order);
+
+        Log::shouldHaveReceived('error')->once()->withArgs(
+            fn (string $message, array $context): bool => $context['type'] === 'refund_failed'
+                && $context['order_id'] === $order->id
+                && ! str_contains($message.json_encode($context), 'Mona'),
+        );
     });
 
     it('records the order store and the alert context', function () {

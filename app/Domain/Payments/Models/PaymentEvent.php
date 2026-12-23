@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Attributes\WithoutTimestamps;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Stripe\Checkout\Session;
 
 /**
  * A verified Stripe webhook event, stored once per `stripe_event_id` (data-model.md
@@ -42,6 +43,22 @@ class PaymentEvent extends Model
             'outcome' => PaymentEventOutcome::class,
             'attempts' => 'integer',
         ];
+    }
+
+    /**
+     * Whether nothing is left to do. A failed event is not finished: payments:reconcile runs it again.
+     */
+    public function isFinished(): bool
+    {
+        return in_array($this->outcome, [PaymentEventOutcome::Processed, PaymentEventOutcome::Ignored], true);
+    }
+
+    /**
+     * Whether a Checkout Session event says that the shopper's money arrived.
+     */
+    public function reportsPayment(): bool
+    {
+        return ($this->payload['data']['object']['payment_status'] ?? null) === Session::PAYMENT_STATUS_PAID;
     }
 
     /**

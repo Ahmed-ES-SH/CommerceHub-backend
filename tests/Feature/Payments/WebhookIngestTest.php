@@ -90,6 +90,18 @@ describe('FR-028 webhook ingest', function () {
         Queue::assertPushed(ProcessPaymentEvent::class, 1);
     });
 
+    it('finds the order by the payment for a refund without our metadata, but never for a session', function () {
+        $order = Order::factory()->paid()->create(['stripe_payment_intent_id' => 'pi_test_1']);
+
+        $refundEvent = deliverStripeEvent('refund.created', 'evt_refund', ['id' => 're_1', 'object' => 'refund', 'payment_intent' => 'pi_test_1', 'metadata' => []]);
+        $sessionEvent = deliverStripeEvent('checkout.session.completed', 'evt_session', ['id' => 'cs_1', 'object' => 'checkout.session', 'payment_intent' => 'pi_test_1', 'metadata' => []]);
+
+        expect($refundEvent)
+            ->order_id->toBe($order->id)
+            ->store_id->toBe($order->store_id)
+            ->and($sessionEvent->order_id)->toBeNull();
+    });
+
     it('answers a duplicate of a processed event with 200 and queues nothing new', function () {
         $event = checkoutCompletedEvent(Order::factory()->create());
 

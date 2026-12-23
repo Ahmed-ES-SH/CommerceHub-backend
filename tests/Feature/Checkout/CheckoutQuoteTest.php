@@ -79,6 +79,19 @@ describe('US1 AC3 FR-022 checkout quote', function () {
         'unknown store' => [fn (): string => 'no-such-store', 'NOT_FOUND'],
     ]);
 
+    it('FR-042 returns 429 for the 61st request in a minute', function () {
+        $store = Store::factory()->sellable()->create();
+        Sanctum::actingAs(User::factory()->create());
+
+        foreach (range(1, 60) as $attempt) {
+            $this->getJson("/api/checkout/{$store->slug}/quote")->assertUnprocessable();
+        }
+
+        $this->getJson("/api/checkout/{$store->slug}/quote")
+            ->assertTooManyRequests()
+            ->assertJsonPath('code', 'TOO_MANY_REQUESTS');
+    });
+
     it('returns 401 without a token', function () {
         $this->getJson('/api/checkout/acme/quote')->assertUnauthorized();
     });

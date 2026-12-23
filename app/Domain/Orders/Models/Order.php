@@ -67,6 +67,24 @@ class Order extends Model
     }
 
     /**
+     * The payment page while the order can still be paid, otherwise null.
+     */
+    public function payableCheckoutUrl(): ?string
+    {
+        $isPayable = $this->status === OrderStatus::PendingPayment && $this->reserved_until->isFuture();
+
+        return $isPayable ? $this->checkout_url : null;
+    }
+
+    /**
+     * Whether the id names this order's own Checkout Session, the only one whose events may change it.
+     */
+    public function ownsCheckoutSession(?string $sessionId): bool
+    {
+        return $sessionId !== null && $sessionId === $this->stripe_checkout_session_id;
+    }
+
+    /**
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo

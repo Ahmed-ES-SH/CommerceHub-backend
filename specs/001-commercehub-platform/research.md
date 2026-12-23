@@ -83,7 +83,8 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
   `Payments\StripeGateway` (the only place that calls Stripe), using a restricted key. Operations:
   create Checkout Session (single line item `Order #CH-000123`, amount `grand_total_cents`,
   `metadata.order_id`, `client_reference_id` = order number, `payment_method_configuration` from
-  config, `expires_at = now + 30 min`, idempotency key `checkout-order-{id}`), expire session, create
+  config, `expires_at = now + 31 min` because Stripe's minimum of 30 is measured when it receives the
+  request, idempotency key `checkout-order-{id}`), expire session, create
   refund for the full amount (idempotency key `refund-order-{id}`). The vendor's share is tracked in
   the ledger (R21), never moved through Stripe. Tests fake `StripeGateway` (the system boundary),
   never the database.

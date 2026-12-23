@@ -176,6 +176,7 @@ class ProveCheckoutConcurrency extends Command
     private function checkOutAsClient(int $shopperId, int $storeId): int
     {
         $this->fakeStripe();
+        config(['app.frontend_url' => 'https://shop.test', 'services.stripe.payment_method_configuration' => 'pmc_proof']);
         $shopper = User::query()->findOrFail($shopperId);
         $store = Store::query()->findOrFail($storeId);
         $startCheckout = $this->laravel->make(StartCheckout::class);
@@ -185,7 +186,7 @@ class ProveCheckoutConcurrency extends Command
         try {
             $checkout = $startCheckout->handle($shopper, $store, [
                 'recipient_name' => 'Concurrency Proof', 'line1' => '1 Test St', 'city' => 'Cairo', 'postal_code' => '11511', 'country' => 'EG',
-            ]);
+            ], locale: 'en');
             $this->line($checkout->isReused ? 'reused' : 'created');
         } catch (InsufficientStock) {
             $this->line('insufficient_stock');

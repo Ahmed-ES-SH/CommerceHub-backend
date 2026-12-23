@@ -162,3 +162,75 @@ describe('FR-029 TransitionOrder', function () {
         expect(OrderStatusChange::query()->sole()->actor_id)->toBeNull();
     });
 });
+
+describe('US5 AC3-4 refundUnacceptedPayment', function () {
+    it('ends in refund_pending and records both payment steps with the reason and the event', function (
+        OrderStatus $status,
+        PaymentStatus $paymentStatus,
+        OrderStatusReason $reason,
+        OrderStatus $endStatus,
+        array $history,
+    ) {
+        $order = Order::factory()->create(['status' => $status, 'payment_status' => $paymentStatus]);
+        $paymentEvent = PaymentEvent::factory()->checkoutCompleted($order)->create();
+
+        app(TransitionOrder::class)->refundUnacceptedPayment($order, $reason, $paymentEvent);
+
+        expect($order->fresh())
+            ->status->toBe($endStatus)
+            ->payment_status->toBe(PaymentStatus::RefundPending)
+            ->paid_at->toEqual(now())
+            ->refund_requested_at->toEqual(now())
+            ->and(historyOf($order))->toBe($history)
+            ->and(OrderStatusChange::query()->where('order_id', $order->id)->get())
+            ->each(fn ($change) => $change
+                ->actor_type->toBe(OrderActorType::Stripe)
+                ->reason->toBe($reason)
+                ->payment_event_id->toBe($paymentEvent->id));
+    })->with([
+        'expired and unpaid' => [OrderStatus::Expired, PaymentStatus::Unpaid, OrderStatusReason::OrderNotPayable, OrderStatus::Expired, [
+            ['payment_status', 'unpaid', 'paid'],
+            ['payment_status', 'paid', 'refund_pending'],
+        ]],
+        'expired after a failed payment' => [OrderStatus::Expired, PaymentStatus::Failed, OrderStatusReason::OrderNotPayable, OrderStatus::Expired, [
+            ['payment_status', 'failed', 'paid'],
+            ['payment_status', 'paid', 'refund_pending'],
+        ]],
+        'pending with a wrong amount' => [OrderStatus::PendingPayment, PaymentStatus::Unpaid, OrderStatusReason::AmountMismatch, OrderStatus::Cancelled, [
+            ['status', 'pending_payment', 'cancelled'],
+            ['payment_status', 'unpaid', 'paid'],
+            ['payment_status', 'paid', 'refund_pending'],
+        ]],
+    ]);
+
+    it('refuses any other order or reason with ILLEGAL_TRANSITION and changes nothing', function (
+        OrderStatus $status,
+        PaymentStatus $paymentStatus,
+        OrderStatusReason $reason,
+    ) {
+        $order = Order::factory()->create([
+            'status' => $status,
+            'payment_status' => $paymentStatus,
+            'paid_at' => $paymentStatus === PaymentStatus::Unpaid ? null : now(),
+            'refunded_at' => $paymentStatus === PaymentStatus::Refunded ? now() : null,
+        ]);
+        $before = $order->fresh()->getAttributes();
+        $paymentEvent = PaymentEvent::factory()->checkoutCompleted($order)->create();
+
+        expect(fn () => app(TransitionOrder::class)->refundUnacceptedPayment($order, $reason, $paymentEvent))
+            ->toThrow(fn (ApiException $exception) => expect($exception->errorCode)->toBe(ErrorCode::IllegalTransition));
+
+        expect($order->fresh()->getAttributes())->toBe($before)
+            ->and(historyOf($order))->toBe([]);
+    })->with([
+        'confirmed, as a wrong amount' => [OrderStatus::Confirmed, PaymentStatus::Paid, OrderStatusReason::AmountMismatch],
+        'confirmed, as not payable' => [OrderStatus::Confirmed, PaymentStatus::Paid, OrderStatusReason::OrderNotPayable],
+        'pending, as not payable' => [OrderStatus::PendingPayment, PaymentStatus::Unpaid, OrderStatusReason::OrderNotPayable],
+        'expired, as a wrong amount' => [OrderStatus::Expired, PaymentStatus::Unpaid, OrderStatusReason::AmountMismatch],
+        'expired, for a reason that refunds nothing' => [OrderStatus::Expired, PaymentStatus::Unpaid, OrderStatusReason::SessionExpired],
+        'expired, refund pending' => [OrderStatus::Expired, PaymentStatus::RefundPending, OrderStatusReason::OrderNotPayable],
+        'expired, refunded' => [OrderStatus::Expired, PaymentStatus::Refunded, OrderStatusReason::OrderNotPayable],
+        'expired, refund failed' => [OrderStatus::Expired, PaymentStatus::RefundFailed, OrderStatusReason::OrderNotPayable],
+        'cancelled, refund pending' => [OrderStatus::Cancelled, PaymentStatus::RefundPending, OrderStatusReason::AmountMismatch],
+    ]);
+});

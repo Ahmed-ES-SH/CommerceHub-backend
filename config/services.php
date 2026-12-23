@@ -48,6 +48,9 @@ return [
         'secret' => env('STRIPE_KEY'),
         'payment_method_configuration' => env('STRIPE_PMC_ID'),
         'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
+        // Limits of one Stripe call, connecting included. StartCheckout's lock must outlast three calls.
+        'timeout_seconds' => 10,
+        'connect_timeout_seconds' => 5,
     ],
 
 ];

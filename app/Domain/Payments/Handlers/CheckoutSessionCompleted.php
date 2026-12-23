@@ -9,18 +9,23 @@ use App\Domain\Orders\Actions\TransitionOrder;
 use App\Domain\Orders\Data\OrderTransition;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatus;
+use App\Domain\Orders\Enums\OrderStatusReason;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Actions\RefundUnacceptedPayment;
 use App\Domain\Payments\Exceptions\PaymentEventNotApplicable;
 use App\Domain\Payments\Models\PaymentEvent;
+use App\Domain\Payments\Queries\LockSessionOrder;
 
 /**
- * A shopper paid (US-CHK-03, FR-025): commits the stock, confirms the order, credits the store and
- * takes the ordered variants out of the shopper's cart, all in ProcessPaymentEvent's transaction.
+ * A shopper finished the payment page, or a delayed payment succeeded. A payment of the total confirms
+ * the pending order (US-CHK-03, FR-025); a wrong amount or an expired order is refunded (US-CHK-05).
  */
 class CheckoutSessionCompleted implements PaymentEventHandler
 {
     public function __construct(
+        private LockSessionOrder $lockSessionOrder,
+        private RefundUnacceptedPayment $refundUnacceptedPayment,
         private CommitStock $commitStock,
         private TransitionOrder $transitionOrder,
         private RecordSaleCredit $recordSaleCredit,
@@ -28,13 +33,44 @@ class CheckoutSessionCompleted implements PaymentEventHandler
 
     public function handle(PaymentEvent $paymentEvent): void
     {
+        $order = $this->lockSessionOrder->handle($paymentEvent);
+
+        if (! $paymentEvent->reportsPayment()) {
+            throw new PaymentEventNotApplicable("Order {$order->number}: the Checkout Session is not paid.", isExpected: true);
+        }
+
+        $isPending = $order->status === OrderStatus::PendingPayment;
+
+        match (true) {
+            $isPending && $this->paysTotal($paymentEvent, $order) => $this->confirm($order, $paymentEvent),
+            $isPending => $this->refundUnacceptedPayment->handle($order, OrderStatusReason::AmountMismatch, $paymentEvent),
+            $this->isExpiredUnpaid($order) => $this->refundUnacceptedPayment->handle($order, OrderStatusReason::OrderNotPayable, $paymentEvent),
+            default => throw new PaymentEventNotApplicable("Order {$order->number}: its payment was already handled.", isExpected: true),
+        };
+    }
+
+    private function paysTotal(PaymentEvent $paymentEvent, Order $order): bool
+    {
         $session = $paymentEvent->payload['data']['object'];
-        $order = Order::query()->lockForUpdate()->find($paymentEvent->order_id);
 
-        $this->ensureConfirmable($order, $session);
+        return $session['amount_total'] === $order->grand_total_cents
+            && strtoupper($session['currency']) === $order->currency;
+    }
 
+    private function isExpiredUnpaid(Order $order): bool
+    {
+        return $order->status === OrderStatus::Expired
+            && in_array($order->payment_status, [PaymentStatus::Unpaid, PaymentStatus::Failed], true);
+    }
+
+    /**
+     * Commits the stock, confirms the order, credits the store and takes the ordered variants out of the
+     * shopper's cart, all in ProcessPaymentEvent's transaction.
+     */
+    private function confirm(Order $order, PaymentEvent $paymentEvent): void
+    {
         $this->commitStock->handle($order);
-        $order->update(['stripe_payment_intent_id' => $session['payment_intent']]);
+        $order->update(['stripe_payment_intent_id' => $paymentEvent->payload['data']['object']['payment_intent']]);
         $this->transitionOrder->handle($order, new OrderTransition(
             status: OrderStatus::Confirmed,
             paymentStatus: PaymentStatus::Paid,
@@ -43,28 +79,6 @@ class CheckoutSessionCompleted implements PaymentEventHandler
         ));
         $this->recordSaleCredit->handle($order);
         $this->clearOrderedCartItems($order);
-    }
-
-    /**
-     * @param  array<string, mixed>  $session
-     *
-     * @phpstan-assert Order $order
-     *
-     * @throws PaymentEventNotApplicable
-     */
-    private function ensureConfirmable(?Order $order, array $session): void
-    {
-        $mismatch = match (true) {
-            $order === null => 'The Checkout Session names no known order.',
-            $session['payment_status'] !== 'paid' => "Order {$order->number}: the Checkout Session is not paid.",
-            $order->status !== OrderStatus::PendingPayment => "Order {$order->number} is no longer pending payment.",
-            $session['amount_total'] !== $order->grand_total_cents => "Order {$order->number}: the paid amount differs from the total.",
-            default => null,
-        };
-
-        if ($mismatch !== null) {
-            throw new PaymentEventNotApplicable($mismatch);
-        }
     }
 
     private function clearOrderedCartItems(Order $order): void

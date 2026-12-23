@@ -92,7 +92,7 @@ describe('US1 AC3 new checkout', function () {
             'order_id' => $order->id,
             'number' => $order->number,
             'checkout_url' => 'https://checkout.stripe.test/cs_test_1',
-            'reserved_until' => now()->addMinutes(30)->toIso8601String(),
+            'reserved_until' => now()->addMinutes(31)->toIso8601String(),
             'reused' => false,
         ]]);
         expect($order)
@@ -135,8 +135,25 @@ describe('US1 AC3 new checkout', function () {
             ->orderId->toBe($order->id)
             ->orderNumber->toBe($order->number)
             ->amountCents->toBe(33420)
-            ->and($stripe->requests[0]->expiresAt->equalTo(now()->addMinutes(30)))->toBeTrue();
+            ->paymentMethodConfigurationId->toBe('pmc_phpunit')
+            ->and($stripe->requests[0]->expiresAt->equalTo(now()->addMinutes(31)))->toBeTrue();
     });
+
+    it('sends the shopper back from Stripe to the result page in the page\'s language', function (string $locale) {
+        $shopper = User::factory()->create();
+        $store = Store::factory()->sellable()->create(['slug' => 'cedar']);
+        variantInCartOf($shopper, $store, stock: 5, quantity: 1);
+        $stripe = fakeStripeSessions();
+        Sanctum::actingAs($shopper);
+
+        $number = $this->postJson('/api/checkout/cedar', ['shipping_address' => shippingAddress()], ['Accept-Language' => $locale])
+            ->assertCreated()
+            ->json('data.number');
+
+        expect($stripe->requests[0])
+            ->successUrl->toBe("https://shop.test/{$locale}/checkout/cedar/return?order={$number}")
+            ->cancelUrl->toBe("https://shop.test/{$locale}/checkout/cedar/return?order={$number}&canceled=1");
+    })->with(['en', 'ar']);
 
     it('SC-008 charges exactly the total of the quote for the same cart', function () {
         $shopper = User::factory()->create();
@@ -243,8 +260,8 @@ describe('US1 AC4 FR-023 same cart again', function () {
         $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertStatus($status);
         expect(Order::query()->count())->toBe($orderCount);
     })->with([
-        '5 minutes left' => [25, 200, 1],
-        '4 minutes left' => [26, 201, 2],
+        '5 minutes left' => [26, 200, 1],
+        '4 minutes left' => [27, 201, 2],
     ]);
 
     it('returns 429 while another checkout of the same cart is still being prepared', function () {
@@ -257,6 +274,7 @@ describe('US1 AC4 FR-023 same cart again', function () {
 
         $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])
             ->assertTooManyRequests()
+            ->assertHeader('Retry-After', '5')
             ->assertJsonPath('code', 'TOO_MANY_REQUESTS');
 
         $this->assertDatabaseEmpty('orders');
@@ -285,9 +303,34 @@ describe('US1 AC5 FR-023 changed cart', function () {
         expect(OrderStatusChange::query()->where('order_id', $oldOrder->id)->where('to_value', 'expired')->sole())
             ->reason->toBe(OrderStatusReason::CustomerAbandoned)
             ->actor_type->toBe(OrderActorType::Customer);
-        expect(array_map(fn (object $request): string => $request->idempotencyKey, $stripe->requests))
-            ->toBe(["checkout-order-{$oldOrder->id}", "expire-session-{$oldOrder->id}", "checkout-order-{$newOrder->id}"]);
+        expect($stripe->requests)->toHaveCount(3)
+            ->and($stripe->requests[1])->toBeInstanceOf(ExpireSessionRequest::class)->checkoutSessionId->toBe('cs_test_1')
+            ->and($stripe->requests[2]->idempotencyKey)->toBe("checkout-order-{$newOrder->id}");
     });
+
+    it('SC-008 replaces the order when a price changed, so the old total is never charged', function (int $newPriceCents, int $newTotalCents) {
+        $shopper = User::factory()->create();
+        $store = Store::factory()->sellable()->create();
+        $variant = variantInCartOf($shopper, $store, stock: 5, quantity: 2, priceCents: 14000);
+        $stripe = fakeStripeSessions();
+        Sanctum::actingAs($shopper);
+        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertCreated();
+        $variant->update(['price_cents' => $newPriceCents]);
+
+        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])
+            ->assertCreated()
+            ->assertJsonPath('data.reused', false);
+
+        [$oldOrder, $newOrder] = Order::query()->orderBy('id')->get()->all();
+        expect($oldOrder->status)->toBe(OrderStatus::Expired)
+            ->and($newOrder)->status->toBe(OrderStatus::PendingPayment)->grand_total_cents->toBe($newTotalCents)
+            ->and($stripe->requests[1])->toBeInstanceOf(ExpireSessionRequest::class)->checkoutSessionId->toBe('cs_test_1')
+            ->and($stripe->requests[2]->amountCents)->toBe($newTotalCents)
+            ->and($variant->fresh()->reserved)->toBe(2);
+    })->with([
+        'higher price' => [14500, 34560], // 29000 + 1500 shipping + 4060 tax
+        'lower price' => [10000, 24300], // 20000 + 1500 shipping + 2800 tax
+    ]);
 
     it('returns 409 ORDER_ALREADY_PAID and changes nothing when the old session was already paid', function () {
         $shopper = User::factory()->create();
@@ -295,15 +338,16 @@ describe('US1 AC5 FR-023 changed cart', function () {
         $variant = variantInCartOf($shopper, $store, stock: 5, quantity: 1);
         $this->mock(StripeGateway::class, function (MockInterface $stripe) {
             $stripe->shouldReceive('createCheckoutSession')->once()->andReturn(['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.test/cs_test_1']);
-            $stripe->shouldReceive('expireCheckoutSession')->once()->andThrow(new CheckoutSessionCompleted);
+            $stripe->shouldReceive('expireCheckoutSession')->once()->andReturnUsing(fn (ExpireSessionRequest $request) => throw new CheckoutSessionCompleted($request->orderNumber));
         });
         Sanctum::actingAs($shopper);
-        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertCreated();
+        $paidNumber = $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertCreated()->json('data.number');
         CartItem::query()->where('variant_id', $variant->id)->update(['quantity' => 2]);
 
         $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])
             ->assertConflict()
-            ->assertJsonPath('code', 'ORDER_ALREADY_PAID');
+            ->assertJsonPath('code', 'ORDER_ALREADY_PAID')
+            ->assertJsonPath('details', ['order_number' => $paidNumber]);
 
         expect(Order::query()->sole()->status)->toBe(OrderStatus::PendingPayment)
             ->and($variant->fresh()->reserved)->toBe(1);
@@ -381,10 +425,65 @@ describe('US1 AC6 FR-024 failed checkouts', function () {
     });
 });
 
+describe('missing settings', function () {
+    it('returns 500 before it reserves stock or calls Stripe', function (string $setting) {
+        config([$setting => null]);
+        $shopper = User::factory()->create();
+        $store = Store::factory()->sellable()->create();
+        $variant = variantInCartOf($shopper, $store, stock: 5, quantity: 1);
+        $stripe = fakeStripeSessions();
+        Sanctum::actingAs($shopper);
+
+        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertInternalServerError();
+
+        $this->assertDatabaseEmpty('orders');
+        expect($variant->fresh()->reserved)->toBe(0)
+            ->and($stripe->requests)->toBe([]);
+    })->with([
+        'FRONTEND_URL' => ['app.frontend_url'],
+        'STRIPE_PMC_ID' => ['services.stripe.payment_method_configuration'],
+    ]);
+
+    it('still returns 200 with the pending order of an unchanged cart', function () {
+        $shopper = User::factory()->create();
+        $store = Store::factory()->sellable()->create();
+        variantInCartOf($shopper, $store, stock: 5, quantity: 1);
+        fakeStripeSessions();
+        Sanctum::actingAs($shopper);
+        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertCreated();
+        config(['app.frontend_url' => null, 'services.stripe.payment_method_configuration' => null]);
+
+        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])
+            ->assertOk()
+            ->assertJsonPath('data.reused', true);
+    });
+
+    it('returns 500 and leaves the old order and its payment page open when the cart changed', function () {
+        $shopper = User::factory()->create();
+        $store = Store::factory()->sellable()->create();
+        $variant = variantInCartOf($shopper, $store, stock: 5, quantity: 1);
+        $stripe = fakeStripeSessions();
+        Sanctum::actingAs($shopper);
+        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertCreated();
+        CartItem::query()->where('variant_id', $variant->id)->update(['quantity' => 2]);
+        config(['services.stripe.payment_method_configuration' => null]);
+
+        $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertInternalServerError();
+
+        expect(Order::query()->sole()->status)->toBe(OrderStatus::PendingPayment)
+            ->and($variant->fresh()->reserved)->toBe(1)
+            ->and($stripe->requests)->toHaveCount(1);
+    });
+});
+
 describe('US1 checkout access', function () {
-    it('FR-042 returns 429 for the 11th request in a minute', function () {
+    it('FR-042 returns 429 for the 11th request in a minute, whatever the number of quotes', function () {
         $store = Store::factory()->sellable()->create();
         Sanctum::actingAs(User::factory()->create());
+
+        foreach (range(1, 11) as $quote) {
+            $this->getJson("/api/checkout/{$store->slug}/quote")->assertUnprocessable();
+        }
 
         foreach (range(1, 10) as $attempt) {
             $this->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()])->assertUnprocessable();

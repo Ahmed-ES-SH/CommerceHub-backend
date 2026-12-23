@@ -1,6 +1,9 @@
 <?php
 
+use App\Domain\Payments\Handlers\AsyncPaymentFailed;
 use App\Domain\Payments\Handlers\CheckoutSessionCompleted;
+use App\Domain\Payments\Handlers\CheckoutSessionExpired;
+use App\Domain\Payments\Handlers\RefundUpdated;
 
 return [
 
@@ -27,13 +30,13 @@ return [
     */
 
     'cart_max_quantity' => 10,
-    'checkout_session_minutes' => 30,
+    'checkout_session_minutes' => 31, // Stripe's minimum is 30, measured when it receives the request.
     'checkout_reuse_min_minutes_left' => 5,
     'checkout_lock_wait_seconds' => 10, // How long a second tab waits for the first one's payment page.
-
-    // Where Stripe sends the shopper after paying; {number} becomes the order number. The page
-    // only polls the order status: the return is never proof of payment (spec §12).
-    'checkout_return_url' => env('CHECKOUT_RETURN_URL', 'http://localhost:3000/orders/{number}/return'),
+    'stale_order_grace_minutes' => 5, // Stripe's own webhook gets this long before orders:expire-stale steps in.
+    'stale_order_batch_size' => 100, // Orders one run of orders:expire-stale ends at most.
+    'reconcile_min_age_minutes' => 10, // A queued job and its retries get this long before payments:reconcile steps in.
+    'reconcile_max_age_days' => 3, // payments:reconcile gives up on older events and refunds.
 
     /*
     |--------------------------------------------------------------------------
@@ -94,6 +97,7 @@ return [
         'cart-preview' => ['per_minute' => 60],
         'availability' => ['per_minute' => 60],
         'search' => ['per_minute' => 60],
+        'checkout-quote' => ['per_minute' => 60],
         'checkout' => ['per_minute' => 10],
         'store-registration' => ['per_hour' => 5],
         'newsletter' => ['per_minute' => 5, 'per_hour' => 20],
@@ -126,6 +130,11 @@ return [
     'webhook_handlers' => [
         'checkout.session.completed' => CheckoutSessionCompleted::class,
         'checkout.session.async_payment_succeeded' => CheckoutSessionCompleted::class,
+        'checkout.session.async_payment_failed' => AsyncPaymentFailed::class,
+        'checkout.session.expired' => CheckoutSessionExpired::class,
+        'refund.created' => RefundUpdated::class,
+        'refund.updated' => RefundUpdated::class,
+        'refund.failed' => RefundUpdated::class,
     ],
 
 ];

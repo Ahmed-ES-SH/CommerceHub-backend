@@ -1,11 +1,20 @@
 <?php
 
+use App\Domain\Cart\Models\CartItem;
+use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
+use App\Domain\Inventory\Actions\ReserveStock;
+use App\Domain\Orders\Enums\OrderActorType;
+use App\Domain\Orders\Models\Order;
+use App\Domain\Orders\Models\OrderItem;
+use App\Domain\Payments\Models\PaymentEvent;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /*
@@ -128,4 +137,91 @@ function captureLogs(): ArrayObject
     });
 
     return $lines;
+}
+
+/**
+ * A pending order for 2 of 5 units, reserved, with the same line still in the shopper's cart
+ * and an open payment page.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function reservedOrder(array $attributes = []): Order
+{
+    $order = Order::factory()->pendingPayment()->create([
+        'grand_total_cents' => 12900,
+        'platform_fee_cents' => 500,
+        'stripe_checkout_session_id' => 'cs_test_'.Str::random(12),
+        'checkout_url' => 'https://checkout.stripe.test',
+        ...$attributes,
+    ]);
+    $variant = ProductVariant::factory()
+        ->for(Product::factory()->active()->state(['store_id' => $order->store_id]))
+        ->withStock(5)
+        ->create();
+    OrderItem::factory()->for($order)->create(['variant_id' => $variant->id, 'quantity' => 2]);
+    CartItem::factory()->create(['user_id' => $order->user_id, 'variant_id' => $variant->id, 'quantity' => 2]);
+    app(ReserveStock::class)->handle($order, OrderActorType::Customer, $order->user_id);
+
+    return $order->refresh();
+}
+
+/**
+ * Delivers an event about the Stripe object through the signed webhook.
+ *
+ * @param  array<string, mixed>  $stripeObject
+ */
+function deliverStripeEvent(string $type, string $eventId, array $stripeObject): PaymentEvent
+{
+    config(['services.stripe.webhook_secret' => 'whsec_platform']);
+    $payload = json_encode([
+        'id' => $eventId,
+        'object' => 'event',
+        'type' => $type,
+        'created' => now()->timestamp,
+        'livemode' => false,
+        'data' => ['object' => $stripeObject],
+    ]);
+
+    test()->call('POST', '/api/webhooks/stripe', server: [
+        'HTTP_STRIPE_SIGNATURE' => stripeSignature($payload, 'whsec_platform'),
+        'CONTENT_TYPE' => 'application/json',
+    ], content: $payload)->assertOk();
+
+    return PaymentEvent::query()->where('stripe_event_id', $eventId)->sole();
+}
+
+/**
+ * Delivers a Checkout Session event of the order's own session.
+ *
+ * @param  array<string, mixed>  $sessionChanges  overrides of the Checkout Session in the payload
+ */
+function deliverSessionEvent(Order $order, string $type, string $eventId = 'evt_1', array $sessionChanges = []): PaymentEvent
+{
+    return deliverStripeEvent($type, $eventId, [
+        'id' => $order->stripe_checkout_session_id,
+        'object' => 'checkout.session',
+        'payment_status' => 'unpaid',
+        'metadata' => ['order_id' => (string) $order->id],
+        ...$sessionChanges,
+    ]);
+}
+
+/**
+ * The same for a session that Stripe reports as paid, by default with the total of reservedOrder().
+ *
+ * @param  array<string, mixed>  $sessionChanges
+ */
+function deliverPaidSession(
+    Order $order,
+    string $eventId = 'evt_paid_1',
+    array $sessionChanges = [],
+    string $type = 'checkout.session.completed',
+): PaymentEvent {
+    return deliverSessionEvent($order, $type, $eventId, [
+        'amount_total' => 12900,
+        'currency' => 'usd',
+        'payment_status' => 'paid',
+        'payment_intent' => 'pi_test_1',
+        ...$sessionChanges,
+    ]);
 }

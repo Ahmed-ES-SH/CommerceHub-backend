@@ -4,6 +4,7 @@ namespace App\Domain\Checkout\Exceptions;
 
 use App\Support\ApiException;
 use App\Support\ErrorCode;
+use Illuminate\Http\JsonResponse;
 use Throwable;
 
 /**
@@ -12,6 +13,8 @@ use Throwable;
  */
 class CheckoutInProgress extends ApiException
 {
+    private const int RetryAfterSeconds = 5;
+
     public function __construct(Throwable $previous)
     {
         parent::__construct(
@@ -19,5 +22,10 @@ class CheckoutInProgress extends ApiException
             'Your checkout is already being prepared. Please try again in a moment.',
             previous: $previous,
         );
+    }
+
+    public function render(): JsonResponse
+    {
+        return parent::render()->header('Retry-After', self::RetryAfterSeconds);
     }
 }

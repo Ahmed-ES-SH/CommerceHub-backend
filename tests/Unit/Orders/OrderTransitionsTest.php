@@ -28,6 +28,7 @@ describe('FR-029 order state machine', function () {
         ['paid', 'refund_pending'],
         ['refund_pending', 'refunded'],
         ['refund_pending', 'refund_failed'],
+        ['refunded', 'refund_failed'],
     ]));
 
     it('allows only forward FulfillmentStatus steps', function (FulfillmentStatus $from, FulfillmentStatus $to, bool $isLegal) {

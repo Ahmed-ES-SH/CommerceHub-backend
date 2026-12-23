@@ -7,7 +7,9 @@ use App\Domain\Orders\Data\OrderTransition;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\OrderStatusReason;
+use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Models\PaymentEvent;
 use App\Support\ApiException;
 use Illuminate\Support\Facades\DB;
 
@@ -35,14 +37,42 @@ class ExpireOrder
         OrderActorType $actorType = OrderActorType::System,
         ?int $actorId = null,
     ): Order {
-        DB::transaction(function () use ($order, $reason, $actorType, $actorId): void {
-            $this->transitionOrder->handle($order, new OrderTransition(
-                status: OrderStatus::Expired,
-                actorType: $actorType,
-                actorId: $actorId,
-                reason: $reason,
-            ));
-            $this->releaseStock->handle($order, $actorType, $actorId);
+        return $this->expire($order, new OrderTransition(
+            status: OrderStatus::Expired,
+            actorType: $actorType,
+            actorId: $actorId,
+            reason: $reason,
+        ));
+    }
+
+    /**
+     * Stripe reported the ending; the history links its event.
+     *
+     * @param  PaymentStatus|null  $paymentStatus  changes in the same update as the status, because the
+     *                                             database refuses a pending order with a failed payment
+     *
+     * @throws ApiException ILLEGAL_TRANSITION
+     */
+    public function afterPaymentEvent(
+        Order $order,
+        PaymentEvent $paymentEvent,
+        OrderStatusReason $reason,
+        ?PaymentStatus $paymentStatus = null,
+    ): Order {
+        return $this->expire($order, new OrderTransition(
+            status: OrderStatus::Expired,
+            paymentStatus: $paymentStatus,
+            actorType: OrderActorType::Stripe,
+            reason: $reason,
+            paymentEvent: $paymentEvent,
+        ));
+    }
+
+    private function expire(Order $order, OrderTransition $transition): Order
+    {
+        DB::transaction(function () use ($order, $transition): void {
+            $this->transitionOrder->handle($order, $transition);
+            $this->releaseStock->handle($order, $transition->actorType, $transition->actorId);
         });
 
         return $order;
