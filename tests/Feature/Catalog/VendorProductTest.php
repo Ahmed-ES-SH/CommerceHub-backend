@@ -1,14 +1,22 @@
 <?php
 
+use App\Domain\Catalog\Actions\DeleteProduct;
 use App\Domain\Catalog\Enums\VariantStatus;
 use App\Domain\Catalog\Models\Category;
 use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderItem;
 use App\Domain\Stores\Models\Store;
+use App\Support\ImageProcessor;
+use App\Support\Jobs\DeleteStoredObjects;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 /** @return array<string, mixed> */
@@ -86,6 +94,27 @@ function vendorProductVariantsWithFourOptionNames(Product $product): array
     ];
 }
 
+/**
+ * The factory's product with one variant for each set of attributes, each with its own option value.
+ *
+ * @param  Factory<Product>  $factory
+ * @param  array<string, mixed>  ...$variants
+ */
+function vendorListedProduct(Factory $factory, array ...$variants): Product
+{
+    $product = $factory->create();
+
+    foreach (array_values($variants) as $index => $variant) {
+        ProductVariant::factory()->for($product)->create([
+            'attributes' => ['Size' => "S{$index}"],
+            'options_signature' => "size:s{$index}",
+            ...$variant,
+        ]);
+    }
+
+    return $product;
+}
+
 describe('US3 FR-CA-1 vendor products', function () {
     it('AC1 creates a product with at least one variant and a simple variant has empty options', function () {
         $store = Store::factory()->active()->create();
@@ -95,6 +124,7 @@ describe('US3 FR-CA-1 vendor products', function () {
 
         expect($response->json('data.variants'))->toHaveCount(1);
         expect($response->json('data.variants.0.attributes'))->toBe([]);
+        expect($response->getContent())->toContain('"attributes":{}');
         expect($response->json('data.variants.0.options_signature'))->toBe('');
     });
 
@@ -256,19 +286,98 @@ describe('US3 FR-CA-1 vendor products', function () {
         $this->assertDatabaseMissing('product_variants', ['id' => $variant->id]);
     });
 
-    it('AC6 archives instead of deleting a product referenced by an order item', function () {
+    it('AC6 removes the photo files of a deleted product', function () {
+        Queue::fake();
+        $store = Store::factory()->active()->create();
+        $image = ProductImage::factory()->for(Product::factory()->for($store))->create();
+
+        vendorProductRequest($store)->deleteJson("/api/vendor/products/{$image->product_id}")->assertNoContent();
+
+        Queue::assertPushed(
+            DeleteStoredObjects::class,
+            fn (DeleteStoredObjects $job): bool => $job->paths === ImageProcessor::productImagePaths($image->object_key),
+        );
+    });
+
+    it('AC6 returns 409 PRODUCT_IN_ORDERS for a product with an order, even an expired one, and changes nothing', function () {
+        Queue::fake();
+        $store = Store::factory()->active()->create();
+        $product = Product::factory()->for($store)->active()->create();
+        $variant = ProductVariant::factory()->for($product)->create();
+        $image = ProductImage::factory()->for($product)->create();
+        $order = Order::factory()->expired()->create(['store_id' => $store->id]);
+        OrderItem::factory()->for($order)->for($variant, 'variant')->create(['store_id' => $store->id]);
+
+        vendorProductRequest($store)->deleteJson("/api/vendor/products/{$product->id}")
+            ->assertConflict()->assertJsonPath('code', 'PRODUCT_IN_ORDERS');
+
+        $this->assertDatabaseHas('products', ['id' => $product->id, 'status' => 'active', 'archived_at' => null]);
+        $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'status' => 'active']);
+        $this->assertModelExists($image);
+        Queue::assertNothingPushed();
+    });
+
+    it('returns 409 PRODUCT_IN_ORDERS when an order is placed while the delete runs', function () {
         $store = Store::factory()->active()->create();
         $product = Product::factory()->for($store)->create();
         $variant = ProductVariant::factory()->for($product)->create();
         $order = Order::factory()->create(['store_id' => $store->id]);
-        OrderItem::factory()->create(['order_id' => $order->id, 'store_id' => $store->id, 'variant_id' => $variant->id]);
+        // Runs after the action has looked for orders and before it deletes.
+        Product::deleting(function () use ($order, $variant, $store): void {
+            OrderItem::factory()->for($order)->for($variant, 'variant')->create(['store_id' => $store->id]);
+        });
 
-        $response = vendorProductRequest($store)->deleteJson("/api/vendor/products/{$product->id}")->assertOk()
-            ->assertJsonPath('data.status', 'archived')->assertJsonStructure(['data' => ['archived_at']]);
-        expect($response->json('data.archived_at'))->not->toBeNull();
+        vendorProductRequest($store)->deleteJson("/api/vendor/products/{$product->id}")
+            ->assertConflict()->assertJsonPath('code', 'PRODUCT_IN_ORDERS');
 
-        $this->assertDatabaseHas('products', ['id' => $product->id, 'status' => 'archived']);
-        expect(Product::query()->findOrFail($product->id)->archived_at)->not->toBeNull();
+        $this->assertModelExists($variant);
+    });
+
+    it('does not report a product as ordered when the delete fails for another reason', function () {
+        $product = Product::factory()->create();
+        Product::deleting(fn () => DB::statement('SELECT * FROM a_missing_table'));
+
+        expect(fn () => app(DeleteProduct::class)->handle($product, $product->store))->toThrow(QueryException::class);
+    });
+
+    it('AC6 archives a product without changing its variants', function () {
+        $store = Store::factory()->active()->create();
+        $product = Product::factory()->for($store)->active()->create();
+        $variant = ProductVariant::factory()->for($product)->withStock(4)->create();
+
+        vendorProductRequest($store)->patchJson("/api/vendor/products/{$product->id}", ['status' => 'archived'])
+            ->assertOk()->assertJsonPath('data.status', 'archived');
+
+        expect($product->refresh()->archived_at)->not->toBeNull();
+        $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'status' => 'active', 'on_hand' => 4]);
+    });
+
+    it('keeps the first archived_at when an archived product is archived again', function () {
+        $this->travelTo('2026-01-10 12:00:00');
+        $store = Store::factory()->active()->create();
+        $product = Product::factory()->for($store)->archived()->create();
+        $this->travel(2)->days();
+
+        vendorProductRequest($store)->patchJson("/api/vendor/products/{$product->id}", ['status' => 'archived'])
+            ->assertOk()->assertJsonPath('data.archived_at', '2026-01-10T12:00:00+00:00');
+    });
+
+    it('puts an archived product with an active variant back on sale', function () {
+        $store = Store::factory()->active()->create();
+        $product = Product::factory()->for($store)->archived()->create();
+        ProductVariant::factory()->for($product)->create();
+
+        vendorProductRequest($store)->patchJson("/api/vendor/products/{$product->id}", ['status' => 'active'])
+            ->assertOk()->assertJsonPath('data.status', 'active')->assertJsonPath('data.archived_at', null);
+    });
+
+    it('makes an archived product without an active variant a draft again', function () {
+        $store = Store::factory()->active()->create();
+        $product = Product::factory()->for($store)->archived()->create();
+        ProductVariant::factory()->for($product)->archived()->create();
+
+        vendorProductRequest($store)->patchJson("/api/vendor/products/{$product->id}", ['status' => 'draft'])
+            ->assertOk()->assertJsonPath('data.status', 'draft')->assertJsonPath('data.archived_at', null);
     });
 
     it('rejects archiving the last active variant of an active product', function () {
@@ -347,20 +456,6 @@ describe('US3 FR-CA-1 vendor products', function () {
         $this->assertDatabaseHas('products', ['id' => $product->id, 'status' => 'draft']);
     });
 
-    it('keeps the original archived_at when an archived ordered product is deleted again', function () {
-        $store = Store::factory()->active()->create();
-        $product = Product::factory()->for($store)->create();
-        $variant = ProductVariant::factory()->for($product)->create();
-        $order = Order::factory()->create(['store_id' => $store->id]);
-        OrderItem::factory()->create(['order_id' => $order->id, 'store_id' => $store->id, 'variant_id' => $variant->id]);
-
-        $firstArchivedAt = vendorProductRequest($store)->deleteJson("/api/vendor/products/{$product->id}")->assertOk()->json('data.archived_at');
-        $this->travel(2)->days();
-
-        vendorProductRequest($store)->deleteJson("/api/vendor/products/{$product->id}")->assertOk()
-            ->assertJsonPath('data.archived_at', $firstArchivedAt);
-    });
-
     it('treats percent and underscore in the search term as literal characters', function () {
         $store = Store::factory()->active()->create();
         $discounted = Product::factory()->for($store)->create(['name' => '50% off tote']);
@@ -369,6 +464,244 @@ describe('US3 FR-CA-1 vendor products', function () {
         $response = vendorProductRequest($store)->getJson('/api/vendor/products?q=%25')->assertOk();
 
         expect(collect($response->json('data'))->pluck('id')->all())->toBe([$discounted->id]);
+    });
+});
+
+describe('US3 FR-CA-1 the vendor product list', function () {
+    it('sums a product up from its active variants only', function () {
+        $store = Store::factory()->active()->create();
+        $product = vendorListedProduct(
+            Product::factory()->for($store)->active(),
+            ['sku' => 'TOTE-M', 'attributes' => ['Size' => 'M', 'Color' => 'Red'], 'price_cents' => 3000, 'compare_at_price_cents' => 3500, 'on_hand' => 9, 'reserved' => 2, 'position' => 2],
+            ['sku' => 'TOTE-S', 'attributes' => [], 'options_signature' => '', 'price_cents' => 2000, 'compare_at_price_cents' => 2600, 'on_hand' => 4, 'position' => 1],
+            ['sku' => 'TOTE-OLD', 'price_cents' => 100, 'on_hand' => 50, 'status' => VariantStatus::Archived],
+        );
+        $ids = $product->variants()->pluck('id', 'sku');
+
+        vendorProductRequest($store)->getJson('/api/vendor/products')->assertOk()
+            ->assertJsonPath('data.0.price_from_cents', 2000)
+            ->assertJsonPath('data.0.price_to_cents', 3000)
+            ->assertJsonPath('data.0.compare_at_from_cents', 2600)
+            ->assertJsonPath('data.0.on_hand', 13)
+            ->assertJsonPath('data.0.reserved', 2)
+            ->assertJsonPath('data.0.available', 11)
+            ->assertJsonPath('data.0.variants_count', 2)
+            ->assertJsonPath('data.0.stock_rows', [
+                ['variant_id' => $ids['TOTE-S'], 'variant_label' => '', 'sku' => 'TOTE-S', 'on_hand' => 4, 'reserved' => 0, 'available' => 4],
+                ['variant_id' => $ids['TOTE-M'], 'variant_label' => 'Red / M', 'sku' => 'TOTE-M', 'on_hand' => 9, 'reserved' => 2, 'available' => 7],
+            ])
+            ->assertJsonMissingPath('data.0.variants')
+            ->assertJsonMissingPath('data.0.images');
+    });
+
+    it('takes the compare-at price of the first by position among the cheapest variants', function () {
+        $store = Store::factory()->active()->create();
+        vendorListedProduct(
+            Product::factory()->for($store),
+            ['compare_at_price_cents' => 2600, 'position' => 5],
+            ['compare_at_price_cents' => 2900, 'position' => 1],
+        );
+
+        vendorProductRequest($store)->getJson('/api/vendor/products')->assertOk()
+            ->assertJsonPath('data.0.compare_at_from_cents', 2900);
+    });
+
+    it('sends no price, stock or photo for a product without an active variant or a photo', function () {
+        $store = Store::factory()->active()->create();
+        vendorListedProduct(Product::factory()->for($store), ['on_hand' => 8, 'status' => VariantStatus::Archived]);
+
+        vendorProductRequest($store)->getJson('/api/vendor/products')->assertOk()
+            ->assertJsonPath('data.0.price_from_cents', null)
+            ->assertJsonPath('data.0.price_to_cents', null)
+            ->assertJsonPath('data.0.compare_at_from_cents', null)
+            ->assertJsonPath('data.0.on_hand', 0)
+            ->assertJsonPath('data.0.reserved', 0)
+            ->assertJsonPath('data.0.available', 0)
+            ->assertJsonPath('data.0.variants_count', 0)
+            ->assertJsonPath('data.0.stock_rows', [])
+            ->assertJsonPath('data.0.image', null);
+    });
+
+    it('sends the first photo by sort order', function () {
+        $store = Store::factory()->active()->create();
+        $product = Product::factory()->for($store)->create();
+        ProductImage::factory()->for($product)->create(['sort_order' => 2]);
+        $first = ProductImage::factory()->for($product)->create(['sort_order' => 1]);
+
+        vendorProductRequest($store)->getJson('/api/vendor/products')->assertOk()
+            ->assertJsonPath('data.0.image.id', $first->id);
+    });
+
+    it('marks an active product low on stock or sold out from what its active variants have available', function (array $variants, bool $isLow, bool $isSoldOut) {
+        $store = Store::factory()->active()->create();
+        vendorListedProduct(Product::factory()->for($store)->active(), ...$variants);
+
+        vendorProductRequest($store)->getJson('/api/vendor/products')->assertOk()
+            ->assertJsonPath('data.0.low_stock', $isLow)
+            ->assertJsonPath('data.0.sold_out', $isSoldOut);
+    })->with([
+        'one unit left' => [[['on_hand' => 1]], true, false],
+        'at the low stock limit' => [[['on_hand' => 5]], true, false],
+        'one over the limit' => [[['on_hand' => 6]], false, false],
+        'a sold out and a low variant' => [[['on_hand' => 0], ['on_hand' => 3]], true, false],
+        'a sold out and a well stocked variant' => [[['on_hand' => 0], ['on_hand' => 20]], false, false],
+        'every unit reserved' => [[['on_hand' => 4, 'reserved' => 4]], false, true],
+        'few units left after reservations' => [[['on_hand' => 9, 'reserved' => 6]], true, false],
+        'stock only on an archived variant' => [[['on_hand' => 0], ['on_hand' => 3, 'status' => VariantStatus::Archived]], false, true],
+    ]);
+
+    it('never marks a draft or archived product low on stock or sold out', function () {
+        $store = Store::factory()->active()->create();
+        vendorListedProduct(Product::factory()->for($store), ['on_hand' => 3]);
+        vendorListedProduct(Product::factory()->for($store)->archived(), ['on_hand' => 0]);
+
+        $response = vendorProductRequest($store)->getJson('/api/vendor/products')->assertOk();
+
+        expect($response->json('data.*.low_stock'))->toBe([false, false])
+            ->and($response->json('data.*.sold_out'))->toBe([false, false]);
+    });
+
+    it('lists the products the stock and status filters ask for', function (string $query, array $names) {
+        $store = Store::factory()->active()->create();
+        vendorListedProduct(Product::factory()->for($store)->active()->state(['name' => 'Low']), ['on_hand' => 3]);
+        vendorListedProduct(Product::factory()->for($store)->active()->state(['name' => 'Gone']), ['on_hand' => 0]);
+        vendorListedProduct(Product::factory()->for($store)->active()->state(['name' => 'Full']), ['on_hand' => 20]);
+        vendorListedProduct(Product::factory()->for($store)->state(['name' => 'Draft']), ['on_hand' => 3]);
+
+        $response = vendorProductRequest($store)->getJson("/api/vendor/products?{$query}")->assertOk();
+
+        expect($response->json('data.*.name'))->toBe($names);
+    })->with([
+        'low stock' => ['stock=low', ['Low']],
+        'sold out' => ['stock=sold_out', ['Gone']],
+        'drafts that are low, which none can be' => ['status=draft&stock=low', []],
+    ]);
+
+    it('counts an empty parameter as not sent', function () {
+        $store = Store::factory()->active()->create();
+        Product::factory()->for($store)->create();
+        Product::factory()->for($store)->archived()->create();
+
+        vendorProductRequest($store)->getJson('/api/vendor/products?status=&stock=&q=&sort=&page=&per_page=')
+            ->assertOk()->assertJsonCount(2, 'data');
+    });
+
+    it('returns 422 for a list parameter it cannot use', function (string $query, string $field) {
+        $store = Store::factory()->active()->create();
+
+        vendorProductRequest($store)->getJson("/api/vendor/products?{$query}")
+            ->assertUnprocessable()->assertJsonValidationErrors($field);
+    })->with([
+        'unknown status' => ['status=gone', 'status'],
+        'unknown stock filter' => ['stock=some', 'stock'],
+        'unknown sort' => ['sort=created', 'sort'],
+        'search over 255 characters' => ['q='.str_repeat('a', 256), 'q'],
+        'page zero' => ['page=0', 'page'],
+        'page size zero' => ['per_page=0', 'per_page'],
+        'page size over 100' => ['per_page=101', 'per_page'],
+    ]);
+
+    it('finds only its own products by part of the name or of any variant SKU, ignoring case', function (string $term) {
+        $store = Store::factory()->active()->create();
+        $otherStore = Store::factory()->active()->create();
+        foreach ([$store, $otherStore] as $seller) {
+            vendorListedProduct(
+                Product::factory()->for($seller)->state(['name' => 'Canvas Tote']),
+                ['sku' => 'BAG-RED'],
+                ['sku' => 'OLD-BLUE', 'status' => VariantStatus::Archived],
+            );
+        }
+        vendorListedProduct(Product::factory()->for($store)->state(['name' => 'Mug']), ['sku' => 'MUG-1']);
+
+        $response = vendorProductRequest($store)->getJson("/api/vendor/products?q={$term}")->assertOk();
+
+        expect($response->json('data.*.name'))->toBe(['Canvas Tote'])
+            ->and($response->json('meta.counts.all'))->toBe(1);
+    })->with([
+        'name' => ['NVAS'],
+        'SKU' => ['bag-r'],
+        'SKU of an archived variant' => ['old-bl'],
+    ]);
+
+    it('orders by the sort sent, products without a price last', function (string $query, array $names) {
+        $this->travelTo('2026-01-10 12:00:00');
+        $store = Store::factory()->active()->create();
+        vendorListedProduct(
+            Product::factory()->for($store)->state(['name' => 'Banana']),
+            ['price_cents' => 100, 'on_hand' => 9],
+            ['price_cents' => 500, 'on_hand' => 0],
+        );
+        $this->travel(1)->days();
+        vendorListedProduct(Product::factory()->for($store)->state(['name' => 'Damson']), ['price_cents' => 50, 'status' => VariantStatus::Archived]);
+        $this->travel(1)->days();
+        vendorListedProduct(Product::factory()->for($store)->active()->state(['name' => 'Apple']), ['price_cents' => 300, 'on_hand' => 10, 'reserved' => 5]);
+        $this->travel(1)->days();
+        vendorListedProduct(Product::factory()->for($store)->archived()->state(['name' => 'Cherry']), ['price_cents' => 200, 'on_hand' => 1]);
+
+        $response = vendorProductRequest($store)->getJson("/api/vendor/products?{$query}")->assertOk();
+
+        expect($response->json('data.*.name'))->toBe($names);
+    })->with([
+        'none, newest first' => ['', ['Cherry', 'Apple', 'Damson', 'Banana']],
+        'name' => ['sort=name', ['Apple', 'Banana', 'Cherry', 'Damson']],
+        'name-desc' => ['sort=name-desc', ['Damson', 'Cherry', 'Banana', 'Apple']],
+        'price' => ['sort=price', ['Banana', 'Cherry', 'Apple', 'Damson']],
+        'price-desc' => ['sort=price-desc', ['Apple', 'Cherry', 'Banana', 'Damson']],
+        'stock' => ['sort=stock', ['Damson', 'Cherry', 'Apple', 'Banana']],
+        'stock-desc' => ['sort=stock-desc', ['Banana', 'Apple', 'Cherry', 'Damson']],
+        'status, ties newest first' => ['sort=status', ['Apple', 'Damson', 'Banana', 'Cherry']],
+        'status-desc, ties newest first' => ['sort=status-desc', ['Cherry', 'Damson', 'Banana', 'Apple']],
+    ]);
+
+    it('lists products that tie on the sort and the creation time by id across pages', function () {
+        $this->freezeTime();
+        $store = Store::factory()->active()->create();
+        $ids = Product::factory()->for($store)->count(3)->create()->modelKeys();
+
+        $listed = array_map(
+            fn (int $page): int => vendorProductRequest($store)->getJson("/api/vendor/products?sort=status&per_page=1&page={$page}")->json('data.0.id'),
+            [1, 2, 3],
+        );
+
+        expect($listed)->toBe(array_reverse($ids));
+    });
+
+    it('counts the products that match the search, whatever else the request asks', function () {
+        $store = Store::factory()->active()->create();
+        $tote = Product::factory()->for($store)->state(fn () => ['name' => 'Tote '.fake()->unique()->word()]);
+        vendorListedProduct($tote->active(), ['on_hand' => 3]);
+        vendorListedProduct($tote->active(), ['on_hand' => 0]);
+        vendorListedProduct($tote->active(), ['on_hand' => 20]);
+        vendorListedProduct($tote, ['on_hand' => 3]);
+        vendorListedProduct($tote->archived(), ['on_hand' => 0]);
+        vendorListedProduct(Product::factory()->for($store)->active()->state(['name' => 'Mug']), ['on_hand' => 3]);
+
+        $response = vendorProductRequest($store)->getJson('/api/vendor/products?q=tote&status=draft&stock=low&sort=name&page=2&per_page=1')->assertOk();
+
+        expect($response->json('meta.counts'))->toEqual(['all' => 5, 'active' => 3, 'draft' => 1, 'archived' => 1, 'low_stock' => 1, 'sold_out' => 1]);
+    });
+
+    it('runs as many queries for 12 products as for 3', function () {
+        $store = Store::factory()->active()->create();
+        $addProducts = function (int $count) use ($store): void {
+            foreach (range(1, $count) as $ignored) {
+                $product = vendorListedProduct(Product::factory()->for($store)->active(), ['on_hand' => 2], ['on_hand' => 7]);
+                ProductImage::factory()->for($product)->create();
+            }
+        };
+        $countQueries = function () use ($store): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            vendorProductRequest($store)->getJson('/api/vendor/products?sort=stock')->assertOk();
+
+            return count(DB::getQueryLog());
+        };
+        $addProducts(3);
+        $forThree = $countQueries();
+
+        $addProducts(9);
+
+        expect($countQueries())->toBe($forThree);
     });
 });
 

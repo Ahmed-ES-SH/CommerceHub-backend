@@ -47,9 +47,17 @@ describe('US3 AC4 FR-013 product images', function () {
             ->and(Storage::disk('images')->allFiles())->toBe([]);
     })->with([
         'text file' => fn () => UploadedFile::fake()->createWithContent('document.pdf', 'not an image'),
-        'over 5 MB' => fn () => UploadedFile::fake()->createWithContent('large.png', str_repeat('x', 5 * 1024 * 1024 + 1)),
+        'just over 4 MB' => fn () => UploadedFile::fake()->image('large.jpg', 600, 400)->size(4097),
         'disguised text file' => fn () => UploadedFile::fake()->createWithContent('photo.jpg', 'not an image'),
     ]);
+
+    it('accepts an image of exactly 4 MB', function () {
+        $product = Product::factory()->create();
+
+        $this->actingAs(User::findOrFail($product->store->owner_id))
+            ->post("/api/vendor/products/{$product->id}/images", ['image' => UploadedFile::fake()->image('large.jpg', 600, 400)->size(4096)])
+            ->assertCreated();
+    });
 
     it('stores a valid image in three WebP sizes under a products/{store}/{uuid} key', function () {
         $product = Product::factory()->create();
@@ -63,7 +71,8 @@ describe('US3 AC4 FR-013 product images', function () {
             ->assertJsonPath('data.width', 1200)
             ->assertJsonPath('data.height', 900)
             ->assertJsonPath('data.alt_text', 'A red hoodie')
-            ->assertJsonStructure(['data' => ['key', 'urls', 'width', 'height', 'alt_text', 'sort_order']]);
+            ->assertJsonStructure(['data' => ['id', 'key', 'urls', 'width', 'height', 'alt_text', 'sort_order']]);
+        expect($response->json('data.id'))->toBe($product->images()->sole()->id);
 
         $key = $response->json('data.key');
         expect($key)->toMatch('/^products\/'.$product->store_id.'\/[0-9a-f-]{36}$/');

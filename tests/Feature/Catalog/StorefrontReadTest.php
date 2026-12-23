@@ -359,6 +359,18 @@ describe('US4 US-DISC-03 store product list and product page', function () {
             ->assertJsonPath('data.images.0.height', 900);
     });
 
+    it('sends each product page image with its id and without its storage key', function () {
+        $store = Store::factory()->sellable()->create();
+        $product = Product::factory()->for($store)->active()->create();
+        $image = ProductImage::factory()->for($product)->create();
+        ProductVariant::factory()->for($product)->withStock(1)->create();
+
+        $response = $this->getJson("/api/stores/{$store->slug}/products/{$product->slug}")->assertOk()
+            ->assertJsonPath('data.images.0.id', $image->id);
+
+        expect(array_keys($response->json('data.images.0')))->toEqualCanonicalizing(['id', 'urls', 'width', 'height', 'alt_text', 'sort_order']);
+    });
+
     it('includes the store theme and product count on the product page store card', function () {
         $store = Store::factory()->sellable()->create(['theme' => ['primary_color' => '#445566']]);
         $product = Product::factory()->for($store)->active()->create();

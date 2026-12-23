@@ -7,6 +7,7 @@ use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Catalog\Models\ProductVariant;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Arr;
 
 /** @mixin Product */
 class ProductPageResource extends JsonResource
@@ -29,18 +30,10 @@ class ProductPageResource extends JsonResource
                 'name' => $category->name,
                 'name_ar' => $category->name_ar,
             ],
-            'images' => $this->images->map(function (ProductImage $image) use ($request): array {
-                $imageData = ProductImageResource::make($image)->resolve($request);
-
-                return [
-                    'id' => $image->id,
-                    'urls' => $imageData['urls'],
-                    'width' => $imageData['width'],
-                    'height' => $imageData['height'],
-                    'alt_text' => $image->alt_text,
-                    'sort_order' => $image->sort_order,
-                ];
-            })->values()->all(),
+            'images' => $this->images->map(fn (ProductImage $image): array => Arr::only(
+                ProductImageResource::make($image)->resolve($request),
+                ['id', 'urls', 'width', 'height', 'alt_text', 'sort_order'],
+            ))->values()->all(),
             'variants' => $this->variants->map(fn (ProductVariant $variant): array => [
                 'id' => $variant->id,
                 'sku' => $variant->sku,

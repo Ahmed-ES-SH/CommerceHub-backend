@@ -28,7 +28,7 @@ class UpdateProduct
 
             $lockedProduct->fill($attributes);
             if (isset($attributes['status'])) {
-                $lockedProduct->archived_at = $status === ProductStatus::Archived ? now() : null;
+                $lockedProduct->archived_at = $status === ProductStatus::Archived ? ($lockedProduct->archived_at ?? now()) : null;
             }
             $lockedProduct->save();
             DB::afterCommit(fn () => dispatch(RevalidateStorefront::forStore($store)));

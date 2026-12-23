@@ -20,6 +20,7 @@ class ProductImageResource extends JsonResource
         }
 
         return [
+            'id' => $this->id,
             'key' => $this->object_key,
             'urls' => (object) $urls,
             'width' => $this->width,
