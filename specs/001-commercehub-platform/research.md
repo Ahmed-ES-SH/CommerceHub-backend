@@ -161,16 +161,21 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
 
 ## R12. Storefront revalidation
 
-- **Decision**: job `RevalidateStorefront` implementing `ShouldQueue` + `ShouldBeUnique` with
+- **Decision**: job `RevalidateStorefront` implementing `ShouldQueue` + `ShouldBeUniqueUntilProcessing` with
   `#[UniqueFor(10)]` and `uniqueId()` = store id (or `platform-home`), dispatched with
   `afterCommit()`. It POSTs `{ "tags": [...] }` to `NEXT_REVALIDATE_URL` with
-  `Authorization: Bearer REVALIDATE_SECRET`. Triggered by: product price/status/archive, variant
-  changes, publish, theme/logo change, store status change, featured moderation, demo reset.
-  Unique locks use Redis (shared by all containers).
-- **Note**: `ShouldBeUnique` drops duplicates while one is queued, which is the intended 10 s
-  debounce. A dropped dispatch loses nothing because the store job always sends `store:{id}`, and
+  `Authorization: Bearer REVALIDATE_SECRET`. Triggered by: product, variant and image changes, stock
+  adjustments, store details, theme or logo change, store status change, store deletion. Publish,
+  featured moderation and demo reset will trigger it when they are built. Unique locks use Redis
+  (shared by all containers).
+- **Note**: duplicates are dropped while one waits in the queue, which is the intended 10 s
+  debounce. The lock is released when the job starts, so a change saved during the call queues
+  another refresh. A dropped dispatch loses nothing because the store job always sends `store:{id}`, and
   every product page also carries `store:{id}` (spec §14.5), so one tag refreshes all of that
   store's pages. Platform-home jobs send `featured` and `store-directory`.
+- **Frontend as built** (plan 05): `app/api/revalidate` checks the bearer secret, accepts 1 to 50
+  tags of the contract's forms, and clears the whole catalogue cache, because every catalogue read
+  is cached under one tag.
 
 ## R13. Error format and codes
 
