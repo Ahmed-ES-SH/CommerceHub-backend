@@ -30,8 +30,8 @@ arrives after a later one. Any other event that a handler ignores is logged as a
 | `checkout.session.async_payment_failed` | Release, `expired/failed`, `ASYNC_PAYMENT_FAILED` | US-CHK-04 |
 | `checkout.session.expired` | Release, release coupon, `expired/unpaid`, `SESSION_EXPIRED` (no-op if already expired) | US-CHK-04 |
 | `refund.created`, `refund.updated` (`pending` or `requires_action`) | The refund id is saved; the state stays `refund_pending` | US-ORD-03 AC3 |
-| `refund.created`, `refund.updated` (`succeeded`) | `refund_pending → refunded`, `refunded_at`; refund email. No ledger entry: `CancelPaidOrder` already wrote it | US-ORD-03 AC3, FR-010 |
-| `refund.created`, `refund.updated`, `refund.failed` (`failed` or `canceled`) | `refund_pending → refund_failed`, or `refunded → refund_failed` when the refund fails after it succeeded; final. Stripe's reason stored, or the refund's status when Stripe gives none; alert `refund_failed`, "refund delayed" email. The ledger does not change | US-ORD-03 AC3 |
+| `refund.created`, `refund.updated` (`succeeded`) | `refund_pending → refunded`, `refunded_at`; refund email (planned, plan 15). No ledger entry: `CancelPaidOrder` already wrote it | US-ORD-03 AC3, FR-010 |
+| `refund.created`, `refund.updated`, `refund.failed` (`failed` or `canceled`) | `refund_pending → refund_failed`, or `refunded → refund_failed` when the refund fails after it succeeded; final. Stripe's reason stored, or the refund's status when Stripe gives none; alert `refund_failed`, "refund delayed" email (planned, plan 15). The ledger does not change | US-ORD-03 AC3 |
 
 - **`ORDER_NOT_PAYABLE` path:** the order stays `expired`, its payment goes `paid → refund_pending`.
 - **`AMOUNT_MISMATCH` path:** the order is `cancelled`, its stock is released, its payment goes
