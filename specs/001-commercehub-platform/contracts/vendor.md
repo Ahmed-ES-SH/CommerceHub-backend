@@ -11,18 +11,72 @@ Store creation is the only vendor route available to a user without a store.
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `POST /api/stores` (customer group; throttle `store-registration`) | `{ name (≤ 20), slug, description (≤ 2000) }`, all required | `201 VendorStore` (`pending`) | `422 STORE_ALREADY_EXISTS`, `422` slug taken/invalid | US-STORE-01 |
-| `GET /api/vendor/store` | — | `VendorStore` (status, latest reason, Stripe status, requirements) | — | US-STORE-03 |
-| `PATCH /api/vendor/store` | `{ name?, description?, theme?: { primary_color, font } }` | `VendorStore`; works while pending or rejected. `slug` is not accepted | `422`, `403 STORE_NOT_WRITABLE` | US-STORE-01, US-PAGE-02 |
-| `POST /api/vendor/store/resubmit` | — | `VendorStore` (`pending`) | `409 ILLEGAL_TRANSITION`, `429 RESUBMIT_LIMIT_REACHED` | US-STORE-03 |
-| `POST /api/vendor/store/logo` | multipart `logo` (≤ 2 MB, jpeg/png/webp by content) | `VendorStore` | `422` | US-STORE-06 |
-| `DELETE /api/vendor/store/logo` | — | `VendorStore` | — | US-STORE-06 |
+| `POST /api/stores` (customer group; throttle `store-registration`) | `{ name (≤ 20), slug, description (≤ 2000), theme? }`; all but `theme` required | `201 VendorStore` (`pending`) | `422 STORE_ALREADY_EXISTS`, `422` slug taken/invalid or `theme` | US-STORE-01 |
+| `GET /api/store-slugs/{slug}` (customer group; throttle `store-slug-check`) | — | `{ slug, available, suggestion }` | `401`, `422` slug invalid, `429` | US-STORE-01 |
+| `GET /api/vendor/store` | — | `VendorStore` | — | US-STORE-03 |
+| `PATCH /api/vendor/store` | `{ name?, description?, theme?: { primary_color, font }, store_id? }` | `VendorStore`; works while pending or rejected. `slug` is not accepted | `422`, `403 STORE_NOT_WRITABLE`, `409 STORE_CHANGED` | US-STORE-01, US-PAGE-02 |
+| `POST /api/vendor/store/resubmit` | `{ store_id? }` | `VendorStore` (`pending`) | `409 STORE_CHANGED`, `409 ILLEGAL_TRANSITION`, `429 RESUBMIT_LIMIT_REACHED` with `Retry-After` | US-STORE-03 |
+| `POST /api/vendor/store/logo` | multipart `logo` (≤ 2 MB, jpeg/png/webp by content), `store_id?` | `VendorStore` | `422`, `409 STORE_CHANGED` | US-STORE-06 |
+| `DELETE /api/vendor/store/logo` | `{ store_id? }` | `VendorStore` | `422`, `409 STORE_CHANGED` | US-STORE-06 |
 | `GET /api/vendor/store/history` | — | `[{ from, to, actor_type, reason, at }]` | — | §2.2.1 |
-| `DELETE /api/vendor/store` (P1) | — | `204`; the slug is free again | `409 STORE_HAS_HISTORY` (orders, payouts or ledger entries), `403 STORE_NOT_WRITABLE`, `403 DEMO_RESTRICTED` | US-STORE-08, FR-048 |
+| `DELETE /api/vendor/store` (P1) | `{ slug }` | `204`; the slug is free again | `403 STORE_NOT_WRITABLE`, `403 DEMO_RESTRICTED`, `422` `slug`, `409 STORE_HAS_HISTORY` | US-STORE-08, FR-048 |
 
 `VendorStore` = `{ id, slug, name, description, status, rejection_reason, submitted_at,
-reviewed_at, logo, initials, theme, can_sell, is_writable }`; `logo` = `{ key, urls: { "128",
-"512" } }` or `null`.
+reviewed_at, logo, initials, theme, can_sell, is_writable, status_reason, has_history,
+product_count, resubmit_available_at }`; `logo` = `{ key, urls: { "128", "512" } }` or `null`.
+
+| Field | Content |
+|---|---|
+| `status_reason` | Why the store is rejected (`rejection_reason`) or suspended (the reason of the latest suspension), otherwise `null` |
+| `has_history` | Whether the store has any order (any status, expired too), payout or ledger entry. Such a store can't be deleted |
+| `product_count` | All of the store's products, whatever their status |
+| `resubmit_available_at` | Set only when the store is rejected and its resends are used up: the moment the next one works. Otherwise `null` |
+
+**Opening a store.** A user who already owns a store gets `STORE_ALREADY_EXISTS` before anything
+else is checked, so sending again after a lost answer never says their own address is taken.
+`slug` is trimmed and lower-cased. Two users taking the same address at once: one gets `201`, the
+other `422 VALIDATION_FAILED` on `slug`.
+
+**Web address check.** `GET /api/store-slugs/{slug}` answers `{ data: { slug, available,
+suggestion } }` for the address as `POST /stores` would store it (trimmed, lower-cased).
+`suggestion` is `null` when it is free, otherwise the first free `{slug}-2`, `{slug}-3`, … of at
+most 80 characters. A badly written address (the rules of `POST /stores`) answers `422` on `slug`.
+It is a hint only: `POST /stores` decides.
+
+**`theme`** (opening and changing). Optional; when sent, both keys are required. `primary_color` is
+`#RRGGBB` in any case and is stored lower-case. `font` is one of `zilla-slab`, `young-serif`,
+`big-shoulders`, `courier-prime`, `silkscreen`, `fredoka` (`COMMERCE_FONTS` replaces the list).
+Other keys are ignored. A new theme replaces the stored one and keeps only its `bag`. A store
+without a theme answers `{}`.
+
+**The store a change is meant for.** `PATCH`, the logo upload and removal, and resubmit take an
+optional `store_id` (integer; a form field on the upload): the `id` of the store the page shows, so
+a page left open for a deleted store can't change the next one. An id that isn't the seller's own
+store's answers `409 STORE_CHANGED` and changes nothing; a value that isn't an integer answers `422`
+on `store_id`. It is checked after sign-in, ownership and suspension, and before the other fields.
+It never selects a store and is not saved. Without it the change applies to the seller's store.
+
+**Resending too often.** The answer carries `Retry-After`: whole seconds (at least 1) until the
+next resend works, the same moment as `resubmit_available_at`. It is counted from the oldest of the
+3 resends that fill the 24 hours.
+
+**Deleting the store.** The body carries the store's web address, so a page left open for an older
+store can't delete a newer one. It is trimmed and lower-cased as in `POST /stores`. The checks run
+on the locked store row, in this order, and a refused delete changes nothing:
+
+1. `403 STORE_NOT_WRITABLE`: the store is suspended.
+2. `403 DEMO_RESTRICTED`: a demo account, or the demo store.
+3. `422 VALIDATION_FAILED` on `slug`: missing, or not this store's address.
+4. `409 STORE_HAS_HISTORY`: the store has an order (any status, expired too), payout or ledger entry.
+
+A user without a store gets `403 FORBIDDEN`, as on every vendor route, and so does the second of two
+deletes sent at once.
+
+A deleted store takes with it its products (with their variants, images and stock movements),
+shoppers' cart lines of those products, the landing page, coupons, newsletter subscribers, status
+history and admin alerts. The seller's account stays and can open a store again, also at the same
+address. After commit, a queued job deletes the store's two image folders (`stores/{id}` and
+`products/{id}` on the images disk) and the storefront is revalidated.
 
 ## Balance and payouts
 

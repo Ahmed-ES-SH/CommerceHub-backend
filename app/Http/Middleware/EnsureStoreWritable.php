@@ -2,9 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Domain\Stores\Exceptions\StoreNotWritable;
 use App\Domain\Stores\Models\Store;
-use App\Support\ApiException;
-use App\Support\ErrorCode;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -22,7 +21,7 @@ class EnsureStoreWritable
     public function handle(Request $request, Closure $next): Response
     {
         if (! $request->isMethodSafe() && ! app(Store::class)->isWritable()) {
-            throw new ApiException(ErrorCode::StoreNotWritable, 'This store is suspended and cannot make changes.');
+            throw new StoreNotWritable;
         }
 
         return $next($request);

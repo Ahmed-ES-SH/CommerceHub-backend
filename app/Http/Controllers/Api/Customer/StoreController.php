@@ -20,6 +20,7 @@ class StoreController extends Controller
             $request->validated('name'),
             $request->validated('slug'),
             $request->validated('description'),
+            $request->validated('theme'),
         );
 
         return (new VendorStoreResource($store))->response()->setStatusCode(201);

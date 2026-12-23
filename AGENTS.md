@@ -158,9 +158,9 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 
 ## Agent delegation levels
 
-**Default implementer (owner's rule, 2026-12-23): a Claude subagent running Sonnet 5.6 at `xhigh` effort, for every implementation task at every level.** Claude Code starts it with the Agent tool (`subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "xhigh"`), without asking first. This is the owner's standing request to use subagents. If you are that subagent, do the work yourself and don't start another one.
+**Default implementer (owner's rule, 2026-12-23): a Claude subagent running Sonnet 5.6, for every implementation task at every level: at `xhigh` effort for complex tasks and `high` for smaller ones.** Opus 5.6 at `high` is only a last option, for very complex tasks. At most 3 subagents run at a time. Claude Code starts one with the Agent tool (`subagent_type: "general-purpose"`, `model: "sonnet"` or `"opus"`, `effort`), without asking first. This is the owner's standing request to use subagents. If you are that subagent, do the work yourself and don't start another one.
 
-The main session still plans, writes the brief, reviews the diff and lands it. "L0 only", "Brief, review and escalation" and the checks below apply to the subagent too. If it fails review twice on the same task, stop and ask the owner.
+The main session still plans, writes the brief, reviews the diff and lands it; it writes no code. "L0 only", "Brief, review and escalation" and the checks below apply to the subagent too. If it fails review twice on the same task, stop and ask the owner.
 
 The levels, models and task map below apply **only when the owner asks for an external coding agent** (the `*-delegate` skills). The orchestrator (Claude Code) then picks the level. A delegated agent never has the final say.
 

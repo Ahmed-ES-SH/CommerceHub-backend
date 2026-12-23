@@ -72,7 +72,7 @@ class AppServiceProvider extends ServiceProvider
             RateLimiter::for($perIpLimiter, fn (Request $request) => Limit::perMinute($limits[$perIpLimiter]['per_minute'])->by($request->ip()));
         }
 
-        foreach (['checkout-quote', 'checkout'] as $perUserLimiter) {
+        foreach (['checkout-quote', 'checkout', 'store-slug-check'] as $perUserLimiter) {
             RateLimiter::for($perUserLimiter, fn (Request $request) => Limit::perMinute($limits[$perUserLimiter]['per_minute'])->by($request->user()?->id));
         }
 

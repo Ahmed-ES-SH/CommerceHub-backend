@@ -15,7 +15,8 @@
 | `POST /api/auth/email/confirm` (P1) | `{ code }` (logged in) | `Me` | `422 CODE_INVALID` wrong code, `422 CODE_EXPIRED` old, used up (5 wrong tries) or none | US-AUTH-01 AC6 |
 
 `Me` = `{ id, name, email, email_verified_at, is_platform_admin, is_demo, demo_role, store: { id, slug, name,
-status, can_sell, rejection_reason } | null }`.
+status, can_sell, rejection_reason, status_reason } | null }`. `status_reason` is why the store is rejected or
+suspended, otherwise `null` (see [vendor.md](vendor.md)).
 
 Account emails are written in the request's `Accept-Language` (`ar` or `en`, otherwise `en`) and link
 to `FRONTEND_URL`.

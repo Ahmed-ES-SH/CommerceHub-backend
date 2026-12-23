@@ -59,14 +59,21 @@ tasks.md call the same items P1 and P2.
 ### Store (Stores)
 
 - **Fields of note**: `slug` (`^[a-z0-9]+(-[a-z0-9]+)*$`, unique), `status`, `rejection_reason`,
-  `submitted_at`, `reviewed_at`, `reviewed_by`, `logo_object_key`, `theme` (`primary_color`,
-  `font`), `is_demo`, `is_sandbox`. No payment-provider fields: every payment goes to the platform
-  account and the store's money is its ledger (schema v6, owner decision 2026-12-09).
-- **Limits** (App; schema v6 allows more): `name` ≤ 20, `description` required and ≤ 2000. `slug` is set
-  at creation and never changes (PRD OQ-25).
+  `submitted_at`, `reviewed_at`, `reviewed_by`, `logo_object_key`, `theme`, `is_demo`, `is_sandbox`.
+  No payment-provider fields: every payment goes to the platform account and the store's money is its
+  ledger (schema v6, owner decision 2026-12-09).
+- **Limits** (App; schema v6 allows more): `name` ≤ 20, `description` required and ≤ 2000. `slug` is at
+  most 80, set at creation and never changes (PRD OQ-25).
+- **Theme**: `{ primary_color, font }`. A vendor sends both keys or no theme; a store that never picked
+  one has `{}`. A new theme replaces the stored one, so colors derived from the old one can't stay
+  behind; only `bag` (`handle`, `width`, `height`; set by the sample stores) survives. The sample
+  stores also hold `on_color`, `text_color`, `tint_color` and `face` until their theme is changed.
+  `primary_color` is stored lower-case.
 - **Rules**: one store per owner (DB unique `owner_id`; App returns `422 STORE_ALREADY_EXISTS`);
-  rejected requires reason (DB); non-pending requires `reviewed_at` (DB); theme color `#RRGGBB` (DB) and font key in `config('commerce.fonts')` (App; the frontend owns the font list and the backend mirrors
-  its keys).
+  rejected requires reason (DB); non-pending requires `reviewed_at` (DB); theme color `#RRGGBB` (DB)
+  and font key in `config('commerce.fonts')` (App; the frontend owns the font list and the backend
+  mirrors its keys: `zilla-slab`, `young-serif`, `big-shoulders`, `courier-prime`, `silkscreen`,
+  `fredoka`, unless `COMMERCE_FONTS` replaces them).
 - **Sellability**: `Store::canSell(): bool` = `status === Active`.
   Query scope `sellable()` mirrors it for lists (uses `stores_sellable_index`) and excludes
   `is_sandbox`. These two are the only places the rule is written.
@@ -86,7 +93,7 @@ tasks.md call the same items P1 and P2.
 | `null` | `pending` | vendor (create) / system (seed) | — |
 | `pending` | `active` | admin | revalidate home + store; approval email (P1) |
 | `pending` | `rejected` | admin (reason required) | rejection email (P1) |
-| `rejected` | `pending` | vendor (resubmit; max 3 per 24 h counted from history) | `submitted_at = now()` |
+| `rejected` | `pending` | vendor (resubmit; max 3 per 24 h counted from history, each counted until 24 h after it) | `submitted_at = now()` |
 | `active` | `suspended` | admin (reason required, ≤ 1000) | expire pending orders (`STORE_SUSPENDED`), revalidate; no email |
 | `suspended` | `active` | admin | revalidate; no email |
 

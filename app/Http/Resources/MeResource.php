@@ -14,7 +14,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 class MeResource extends JsonResource
 {
     /**
-     * @return array{id: int, name: string, email: string, email_verified_at: ?string, is_platform_admin: bool, is_demo: bool, demo_role: ?string, store: array<string, mixed>|null}
+     * @return array{id: int, name: string, email: string, email_verified_at: ?string, is_platform_admin: bool, is_demo: bool, demo_role: ?string, store: array{id: int, slug: string, name: string, status: string, can_sell: bool, rejection_reason: ?string, status_reason: ?string}|null}
      */
     public function toArray(Request $request): array
     {
@@ -33,6 +33,7 @@ class MeResource extends JsonResource
                 'status' => $this->store->status->value,
                 'can_sell' => $this->store->canSell(),
                 'rejection_reason' => $this->store->rejection_reason,
+                'status_reason' => $this->store->statusReason(),
             ],
         ];
     }

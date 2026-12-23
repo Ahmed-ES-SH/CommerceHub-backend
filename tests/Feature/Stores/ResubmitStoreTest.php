@@ -9,6 +9,27 @@ beforeEach(function () {
     Carbon::setTestNow('2026-12-09 12:00:00');
 });
 
+/**
+ * A rejected store with one past resend this many hours ago, for each entry.
+ *
+ * @param  list<int>  $hoursAgo
+ */
+function storeResentHoursAgo(array $hoursAgo): Store
+{
+    $store = Store::factory()->rejected()->create();
+
+    foreach ($hoursAgo as $hours) {
+        StoreStatusChange::factory()->for($store)->create([
+            'from_status' => 'rejected',
+            'to_status' => 'pending',
+            'actor_type' => 'vendor',
+            'created_at' => now()->subHours($hours),
+        ]);
+    }
+
+    return $store;
+}
+
 describe('US-STORE-03 FR-011 resubmit store', function () {
     it('shows the rejection reason', function () {
         $store = Store::factory()->rejected()->create();
@@ -91,4 +112,48 @@ describe('US-STORE-03 FR-011 resubmit store', function () {
         $this->actingAs(User::findOrFail($store->owner_id))->postJson('/api/vendor/store/resubmit')->assertForbidden()
             ->assertJsonPath('code', 'STORE_NOT_WRITABLE');
     });
+});
+
+describe('US-STORE-03 resending too often', function () {
+    it('counts the wait from the third most recent resend', function () {
+        $store = storeResentHoursAgo([4, 1, 3, 2]);
+
+        $this->actingAs($store->owner)->getJson('/api/vendor/store')
+            ->assertOk()
+            ->assertJsonPath('data.resubmit_available_at', '2026-12-10T09:00:00+00:00');
+        $this->actingAs($store->owner)->postJson('/api/vendor/store/resubmit')
+            ->assertStatus(429)
+            ->assertJsonPath('code', 'RESUBMIT_LIMIT_REACHED')
+            ->assertHeader('Retry-After', 21 * 60 * 60);
+    });
+
+    it('refuses a resend until the promised moment and accepts it then', function (string $tooEarly) {
+        $store = storeResentHoursAgo([1, 2, 3]);
+
+        $this->travelTo(Carbon::parse($tooEarly));
+        $this->actingAs($store->owner)->postJson('/api/vendor/store/resubmit')
+            ->assertStatus(429)
+            ->assertHeader('Retry-After', 1);
+
+        $this->travelTo(Carbon::parse('2026-12-10 09:00:00'));
+        $this->actingAs($store->owner)->postJson('/api/vendor/store/resubmit')
+            ->assertOk()
+            ->assertJsonPath('data.status', 'pending');
+    })->with([
+        'one second early' => '2026-12-10 08:59:59',
+        'half a second early, rounded up to one' => '2026-12-10 08:59:59.500000',
+    ]);
+
+    it('promises no moment while a resend is possible or the store is not rejected', function (string $state, array $hoursAgo) {
+        $store = storeResentHoursAgo($hoursAgo);
+        $store->forceFill(['status' => $state, 'reviewed_at' => now()])->save();
+
+        $this->actingAs($store->owner)->getJson('/api/vendor/store')
+            ->assertOk()
+            ->assertJsonPath('data.resubmit_available_at', null);
+    })->with([
+        'two resends inside the window' => ['rejected', [1, 2]],
+        'three resends, one of them a full day old' => ['rejected', [1, 2, 24]],
+        'waiting for review after the third resend' => ['pending', [1, 2, 3]],
+    ]);
 });

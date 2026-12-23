@@ -23,6 +23,11 @@ class StorePolicy
         return $this->ownerOnly($user, $store);
     }
 
+    public function delete(User $user, Store $store): Response
+    {
+        return $this->ownerOnly($user, $store);
+    }
+
     public function updateLogo(User $user, Store $store): Response
     {
         return $this->ownerOnly($user, $store);

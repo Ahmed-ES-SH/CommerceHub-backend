@@ -4,7 +4,7 @@ namespace App\Support\Jobs;
 
 use App\Domain\Stores\Models\Store;
 use App\Support\SecretRedactor;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\RequestException;
@@ -17,13 +17,15 @@ use Throwable;
 
 /**
  * Asks the Next.js frontend to drop cached storefront pages by tag (FR-016, research R12). A
- * second dispatch for the same target while one is queued is dropped: that is the 10 s debounce,
- * and nothing is lost because the store tag covers all of that store's pages.
+ * second dispatch for the same target while one is still waiting is dropped: that is the 10 s
+ * debounce, and nothing is lost because the store tag covers all of that store's pages. The lock
+ * is released when the job starts, so a change saved while the frontend is being called queues
+ * another refresh instead of being dropped.
  */
 #[Tries(3)]
 #[Backoff(5, 15)]
 #[UniqueFor(10)]
-class RevalidateStorefront implements ShouldBeUnique, ShouldQueue
+class RevalidateStorefront implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
     use Queueable;
 

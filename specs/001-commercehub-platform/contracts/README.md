@@ -67,7 +67,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 409 | `ORDER_ALREADY_PAID` | Abandon, or a checkout that replaces a pending order, raced with a completed payment; `details.order_number` is the paid order |
 | 409 | `ORDER_NOT_CANCELLABLE` | Cancel not allowed for the order's state |
 | 409 | `ILLEGAL_TRANSITION` | Store/order/fulfillment transition not allowed |
-| 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject) |
+| 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject), or a vendor change was sent for a store that is no longer the seller's (`store_id`) |
 | 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |
 | 422 | `VALIDATION_FAILED` | Form Request failure |
 | 422 | `CODE_INVALID` | Wrong email code, tries left |
@@ -79,7 +79,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 422 | `STORE_ALREADY_EXISTS` | User already owns a store |
 | 422 | `INSUFFICIENT_BALANCE` | Payout larger than the store's available balance |
 | 429 | `TOO_MANY_REQUESTS` | Throttle hit, or the same checkout is still being prepared (`Retry-After: 5`) |
-| 429 | `RESUBMIT_LIMIT_REACHED` | More than 3 resubmissions in 24 h |
+| 429 | `RESUBMIT_LIMIT_REACHED` | More than 3 resubmissions in 24 h (`Retry-After`: seconds until the next one works) |
 | 502 | `PAYMENT_PROVIDER_UNAVAILABLE` | Stripe call failed at checkout; reservation released |
 
 ## Rate limits (defaults; `config/commerce.php`)
@@ -92,6 +92,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | `checkout-quote` | user | 60/min |
 | `checkout` | user | 10/min; starting a checkout and abandoning an order share it |
 | `store-registration` | user | 5/h |
+| `store-slug-check` | user | 60/min |
 | `newsletter` | client IP | 5/min and 20/h |
 | `unsubscribe` | client IP | 20/h |
 | `email-code` | user; hourly also per address | 1 per 30 s; every code email (resend, registration, email change) counts towards 5/h per user and 10/h per address |

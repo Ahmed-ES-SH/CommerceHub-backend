@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsurePlatformAdmin;
+use App\Http\Middleware\EnsureSameStore;
 use App\Http\Middleware\EnsureStoreWritable;
 use App\Http\Middleware\EnsureVendor;
 use App\Http\Middleware\TrustBffClient;
@@ -24,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'vendor' => EnsureVendor::class,
             'admin' => EnsurePlatformAdmin::class,
             'store.writable' => EnsureStoreWritable::class,
+            'store.same' => EnsureSameStore::class,
         ]);
 
         // The API has no login page to send guests to; without this, a request that does not ask for

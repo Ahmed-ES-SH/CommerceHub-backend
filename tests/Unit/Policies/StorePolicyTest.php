@@ -20,7 +20,7 @@ describe('FR-041 StorePolicy', function () {
         $this->admin = (new User)->forceFill(['id' => 3, 'is_platform_admin' => true]);
     });
 
-    it('allows only the owner to update, resubmit, update the logo and start Stripe onboarding', function (string $ability) {
+    it('allows only the owner to update, resubmit, delete, update the logo and start Stripe onboarding', function (string $ability) {
         expect($this->policy->{$ability}($this->owner, $this->store)->allowed())->toBeTrue();
 
         $strangerResponse = $this->policy->{$ability}($this->stranger, $this->store);
@@ -35,6 +35,7 @@ describe('FR-041 StorePolicy', function () {
     })->with([
         'update' => ['update'],
         'resubmit' => ['resubmit'],
+        'delete' => ['delete'],
         'updateLogo' => ['updateLogo'],
         'startStripeOnboarding' => ['startStripeOnboarding'],
     ]);

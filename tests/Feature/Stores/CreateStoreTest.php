@@ -2,8 +2,10 @@
 
 use App\Domain\Identity\Models\User;
 use App\Domain\StorePages\Models\StorePage;
+use App\Domain\Stores\Actions\CreateStore;
 use App\Domain\Stores\Models\Store;
 use App\Domain\Stores\Models\StoreStatusChange;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
@@ -134,6 +136,17 @@ describe('US-STORE-01 FR-006 create store', function () {
         'already taken' => ['already-used', true],
     ]);
 
+    it('answers 422 STORE_ALREADY_EXISTS, not a taken address, when an owner sends their own address again', function () {
+        $store = Store::factory()->create(['slug' => 'ada-shop']);
+
+        $this->actingAs($store->owner)->postJson('/api/stores', [
+            'name' => 'Ada Shop',
+            'slug' => 'ada-shop',
+            'description' => 'A shop of Ada.',
+        ])->assertStatus(422)
+            ->assertJsonPath('code', 'STORE_ALREADY_EXISTS');
+    });
+
     it('throttles the sixth store registration request in an hour', function () {
         $owner = User::factory()->create();
         $this->actingAs($owner);
@@ -223,5 +236,97 @@ describe('US-STORE-01 FR-005 store limits', function () {
         ])->assertStatus(422)
             ->assertJsonPath('code', 'VALIDATION_FAILED')
             ->assertJsonValidationErrors('description');
+    });
+});
+
+describe('US-STORE-01 two requests at once', function () {
+    // A competitor saved in a `creating` hook arrives between the validation and this request's insert.
+    it('answers the same 422 on the slug whether the address was taken before or during the request', function (Closure $takeAddress) {
+        $owner = User::factory()->create();
+        $takeAddress();
+
+        $this->actingAs($owner)->postJson('/api/stores', [
+            'name' => 'Ada Shop',
+            'slug' => 'ada-shop',
+            'description' => 'A shop of Ada.',
+        ])->assertStatus(422)
+            ->assertExactJson([
+                'code' => 'VALIDATION_FAILED',
+                'message' => 'The slug has already been taken.',
+                'errors' => ['slug' => ['The slug has already been taken.']],
+            ]);
+
+        $this->assertDatabaseMissing('stores', ['owner_id' => $owner->id]);
+    })->with([
+        'before the request' => [fn () => Store::factory()->create(['slug' => 'ada-shop'])],
+        'by another user during it' => [fn () => Store::creating(function (Store $store): void {
+            Store::factory()->createQuietly(['slug' => $store->slug]);
+        })],
+    ]);
+
+    it('answers 422 STORE_ALREADY_EXISTS when the same user opened a store first', function () {
+        $owner = User::factory()->create();
+        Store::creating(function (Store $store): void {
+            Store::factory()->createQuietly(['owner_id' => $store->owner_id]);
+        });
+
+        $this->actingAs($owner)->postJson('/api/stores', [
+            'name' => 'Ada Shop',
+            'slug' => 'ada-shop',
+            'description' => 'A shop of Ada.',
+        ])->assertStatus(422)
+            ->assertJsonPath('code', 'STORE_ALREADY_EXISTS');
+    });
+
+    it('does not turn another unique violation into a validation error', function () {
+        StorePage::creating(function (StorePage $page): void {
+            StorePage::factory()->createQuietly(['store_id' => $page->store_id]);
+        });
+
+        expect(fn () => app(CreateStore::class)->handle(User::factory()->create(), 'Ada Shop', 'ada-shop', 'A shop of Ada.'))
+            ->toThrow(UniqueConstraintViolationException::class);
+    });
+});
+
+describe('US-PAGE-02 color and typeface of a new store', function () {
+    it('saves the color lower-cased with the typeface and nothing else', function () {
+        $owner = User::factory()->create();
+
+        $this->actingAs($owner)->postJson('/api/stores', [
+            'name' => 'Ada Shop',
+            'slug' => 'ada-shop',
+            'description' => 'A shop of Ada.',
+            'theme' => ['primary_color' => '#AbCdEf', 'font' => 'fredoka', 'on_color' => '#000000'],
+        ])->assertCreated()
+            ->assertJsonPath('data.theme.primary_color', '#abcdef')
+            ->assertJsonPath('data.theme.font', 'fredoka');
+
+        expect(Store::query()->where('owner_id', $owner->id)->sole()->theme)
+            ->toEqual(['primary_color' => '#abcdef', 'font' => 'fredoka']);
+    });
+
+    it('answers an empty theme as an object when none was picked', function () {
+        $response = $this->actingAs(User::factory()->create())->postJson('/api/stores', [
+            'name' => 'Ada Shop',
+            'slug' => 'ada-shop',
+            'description' => 'A shop of Ada.',
+        ])->assertCreated();
+
+        expect($response->getContent())->toContain('"theme":{}');
+    });
+
+    it('answers 422 and opens no store when the typeface is unknown', function () {
+        $owner = User::factory()->create();
+
+        $this->actingAs($owner)->postJson('/api/stores', [
+            'name' => 'Ada Shop',
+            'slug' => 'ada-shop',
+            'description' => 'A shop of Ada.',
+            'theme' => ['primary_color' => '#abcdef', 'font' => 'comic-sans'],
+        ])->assertStatus(422)
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('theme.font');
+
+        $this->assertDatabaseMissing('stores', ['owner_id' => $owner->id]);
     });
 });
