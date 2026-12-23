@@ -47,7 +47,8 @@ describe('CatalogueSeeder', function () {
             'rusty-spoke' => StoreStatus::Suspended,
         ] as $slug => $status) {
             expect($stores[$slug]->status)->toBe($status)
-                ->and($stores[$slug]->owner->email)->toBe("{$slug}@seed.commercehub.test");
+                ->and($stores[$slug]->owner->email)->toBe("{$slug}@seed.commercehub.test")
+                ->and($stores[$slug]->owner->is_demo)->toBeTrue();
         }
 
         $copperKettle = require base_path('database/seeders/data/catalogue/copper-kettle.php');
@@ -118,7 +119,9 @@ describe('CatalogueSeeder', function () {
         }
 
         $updatedAt = Product::query()->where('slug', 'merino-hoodie')->value('updated_at');
+        $ownersUpdatedAt = User::query()->orderBy('id')->pluck('updated_at', 'id')->all();
 
+        $this->travel(1)->minutes();
         $this->seed(CatalogueSeeder::class);
 
         expect([
@@ -128,7 +131,22 @@ describe('CatalogueSeeder', function () {
             'variants' => ProductVariant::query()->count(),
             'movements' => InventoryMovement::query()->count(),
         ])->toBe($counts)
-            ->and(Product::query()->where('slug', 'merino-hoodie')->value('updated_at'))->toEqual($updatedAt);
+            ->and(Product::query()->where('slug', 'merino-hoodie')->value('updated_at'))->toEqual($updatedAt)
+            ->and(User::query()->orderBy('id')->pluck('updated_at', 'id')->all())->toEqual($ownersUpdatedAt);
+    });
+
+    it('marks an owner from an earlier run as a sample person and keeps the name and password', function () {
+        seedSampleCatalogue();
+        $owner = User::query()->where('email', 'northwind-knits@seed.commercehub.test')->sole();
+        $owner->forceFill(['is_demo' => false, 'name' => 'Renamed owner'])->save();
+        $password = $owner->password;
+
+        $this->seed(CatalogueSeeder::class);
+
+        expect($owner->fresh())
+            ->is_demo->toBeTrue()
+            ->name->toBe('Renamed owner')
+            ->password->toBe($password);
     });
 
     it('leaves an existing store and product untouched', function () {
@@ -157,7 +175,8 @@ describe('CatalogueSeeder', function () {
             ->and($product->fresh())
             ->name->toBe('My product')
             ->description->toBe('Keep me')
-            ->status->toBe(ProductStatus::Active);
+            ->status->toBe(ProductStatus::Active)
+            ->and($owner->fresh()->is_demo)->toBeFalse();
 
         expect(Store::query()->count())->toBe(8)
             ->and(Product::query()->count())->toBe(74);

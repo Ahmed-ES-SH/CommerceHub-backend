@@ -47,7 +47,7 @@ function revalidationStoreSuspension(): array
 {
     $store = Store::factory()->sellable()->create();
 
-    return [$store, fn () => app(ChangeStoreStatus::class)->handle($store, StoreStatus::Suspended, StoreActorType::System)];
+    return [$store, fn () => app(ChangeStoreStatus::class)->handle($store, StoreStatus::Suspended, StoreActorType::System, reason: 'Policy review')];
 }
 
 beforeEach(function () {

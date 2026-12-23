@@ -8,14 +8,16 @@ use Illuminate\Http\JsonResponse;
 use Throwable;
 
 /**
- * Another request of the same shopper is still opening the payment page for this store. Rendered
- * as `429 TOO_MANY_REQUESTS`: trying again returns that request's order.
+ * No payment page can be given out right now, and trying again shortly works. Either another request
+ * of the same shopper is still opening this store's page, and trying again returns that request's
+ * order, or the order ended while its page was being opened, and trying again makes a new one.
+ * Rendered as `429 TOO_MANY_REQUESTS`.
  */
 class CheckoutInProgress extends ApiException
 {
     private const int RetryAfterSeconds = 5;
 
-    public function __construct(Throwable $previous)
+    public function __construct(?Throwable $previous = null)
     {
         parent::__construct(
             ErrorCode::TooManyRequests,

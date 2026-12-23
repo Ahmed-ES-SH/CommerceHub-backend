@@ -13,34 +13,13 @@ use App\Domain\Payments\Exceptions\CheckoutSessionCompleted;
 use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
 use App\Domain\Payments\Jobs\ProcessPaymentEvent;
 use App\Domain\Payments\Models\PaymentEvent;
-use App\Domain\Payments\StripeGateway;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
-use Mockery\MockInterface;
 
 /*
  * `orders:expire-stale` (FR-027, FR-IN-2): the safety net for pending orders whose Stripe webhook
  * never arrived.
  */
-
-/**
- * Records which payment pages Stripe is asked to close, in order; the closure can answer differently.
- *
- * @param  (Closure(ExpireSessionRequest): void)|null  $answer
- * @return ArrayObject<int, string> session ids
- */
-function recordClosedPages(?Closure $answer = null): ArrayObject
-{
-    $sessionIds = new ArrayObject;
-
-    test()->mock(StripeGateway::class, fn (MockInterface $stripe) => $stripe->shouldReceive('expireCheckoutSession')
-        ->andReturnUsing(function (ExpireSessionRequest $request) use ($sessionIds, $answer): void {
-            $sessionIds->append($request->checkoutSessionId);
-            $answer?->__invoke($request);
-        }));
-
-    return $sessionIds;
-}
 
 /**
  * @param  array<string, mixed>  $attributes

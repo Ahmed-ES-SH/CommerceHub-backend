@@ -46,7 +46,7 @@ accounts and the active demo store.
 
 Until that seeder is complete (T164), create the three login-page accounts and the vendor's active
 store with the command below. It refuses to run outside local and testing, because the passwords are
-public and the demo restrictions (T162) are not built:
+public and not every demo limit is built yet (T162, T224):
 
 ```powershell
 docker compose exec api php artisan db:seed --class=DemoAccountsSeeder

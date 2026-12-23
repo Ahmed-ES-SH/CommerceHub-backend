@@ -7,6 +7,7 @@ use App\Domain\Coupons\Models\Coupon;
 use App\Domain\Identity\Models\User;
 use App\Domain\Ledger\Models\VendorLedgerEntry;
 use App\Domain\Ledger\Models\VendorPayout;
+use App\Domain\Newsletter\Models\NewsletterSubscriber;
 use App\Domain\Orders\Models\Order;
 use App\Domain\StorePages\Models\StorePage;
 use App\Domain\Stores\Enums\StoreStatus;
@@ -73,6 +74,20 @@ class Store extends Model
     {
         $query->where('status', StoreStatus::Active)
             ->where('is_sandbox', false);
+    }
+
+    /**
+     * Loads what the platform admin's list shows of a store: its owner, its newest history entry and
+     * `sent_again`. The only way out of `rejected` is a resubmission, so any change from it means the
+     * store was sent again after a rejection.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function withAdminSummary(Builder $query): void
+    {
+        $query->with(['owner', 'latestStatusChange'])
+            ->withExists(['statusChanges as sent_again' => fn (Builder $changes) => $changes->where('from_status', StoreStatus::Rejected)]);
     }
 
     /**
@@ -223,6 +238,14 @@ class Store extends Model
     }
 
     /**
+     * @return HasOne<StoreStatusChange, $this>
+     */
+    public function latestStatusChange(): HasOne
+    {
+        return $this->hasOne(StoreStatusChange::class)->latestOfMany(['created_at', 'id']);
+    }
+
+    /**
      * @return HasOne<StorePage, $this>
      */
     public function page(): HasOne
@@ -244,6 +267,14 @@ class Store extends Model
     public function coupons(): HasMany
     {
         return $this->hasMany(Coupon::class);
+    }
+
+    /**
+     * @return HasMany<NewsletterSubscriber, $this>
+     */
+    public function newsletterSubscribers(): HasMany
+    {
+        return $this->hasMany(NewsletterSubscriber::class);
     }
 
     /**

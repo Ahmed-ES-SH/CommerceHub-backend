@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Domain\Identity\Enums\DemoRole;
 use App\Domain\Identity\Models\User;
 use Illuminate\Database\Eloquent\Factories\Attributes\UseModel;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -47,6 +48,17 @@ class UserFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'is_platform_admin' => true,
+        ]);
+    }
+
+    /**
+     * Not a real person: with a role, one of the logins anyone can use; without one, a seeded person.
+     */
+    public function demo(?DemoRole $role = null): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'is_demo' => true,
+            'demo_role' => $role,
         ]);
     }
 }

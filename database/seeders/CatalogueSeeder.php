@@ -26,6 +26,7 @@ use RuntimeException;
  * Seeds the sample catalogue from the frontend's mock data, keeping the same slugs and SKUs so
  * links and icons keep working. Every row is looked up by its natural key (store and product slug,
  * variant SKU) and created only when missing, so a second run changes nothing and user data stays.
+ * The one exception: a sample store owner from an earlier run that is not marked `is_demo` yet.
  */
 class CatalogueSeeder extends Seeder
 {
@@ -55,6 +56,8 @@ class CatalogueSeeder extends Seeder
             $store = $this->seedStore($data);
             $this->seedProducts($store, $data['products'], $categoryIds);
         }
+
+        $this->markOwnersAsSeededPeople();
     }
 
     /**
@@ -117,7 +120,7 @@ class CatalogueSeeder extends Seeder
 
     private function seedOwner(string $storeSlug, string $storeName): User
     {
-        $owner = User::query()->firstOrNew(['email' => $storeSlug.'@seed.commercehub.test']);
+        $owner = User::query()->firstOrNew(['email' => $this->ownerEmail($storeSlug)]);
 
         if ($owner->exists) {
             return $owner;
@@ -132,6 +135,23 @@ class CatalogueSeeder extends Seeder
         return $owner;
     }
 
+    private function ownerEmail(string $storeSlug): string
+    {
+        return $storeSlug.'@seed.commercehub.test';
+    }
+
+    /**
+     * Sample owners are not real people, so demo viewers may see them (FR-049). One update covers the
+     * owners created by this run and by earlier ones.
+     */
+    private function markOwnersAsSeededPeople(): void
+    {
+        User::query()
+            ->whereIn('email', array_map($this->ownerEmail(...), self::STORE_SLUGS))
+            ->where('is_demo', false)
+            ->update(['is_demo' => true]);
+    }
+
     private function setStatus(Store $store, StoreStatus $status, ?string $rejectionReason): void
     {
         if ($store->status === $status) {
@@ -140,7 +160,7 @@ class CatalogueSeeder extends Seeder
 
         if ($status === StoreStatus::Suspended) {
             $this->changeStoreStatus->handle($store, StoreStatus::Active, StoreActorType::System);
-            $this->changeStoreStatus->handle($store, StoreStatus::Suspended, StoreActorType::System);
+            $this->changeStoreStatus->handle($store, StoreStatus::Suspended, StoreActorType::System, reason: 'Suspended sample store.');
 
             return;
         }

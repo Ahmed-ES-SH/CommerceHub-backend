@@ -12,15 +12,19 @@ use App\Domain\Orders\Enums\OrderStatusReason;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderStatusChange;
+use App\Domain\Payments\Actions\CloseUnpaidOrder;
 use App\Domain\Payments\Data\CheckoutSessionRequest;
 use App\Domain\Payments\Data\ExpireSessionRequest;
 use App\Domain\Payments\Exceptions\CheckoutSessionCompleted;
 use App\Domain\Payments\Exceptions\PaymentProviderUnavailable;
+use App\Domain\Payments\Jobs\RefundOrder;
 use App\Domain\Payments\StripeGateway;
 use App\Domain\Stores\Enums\StoreStatus;
 use App\Domain\Stores\Models\Store;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Mockery\MockInterface;
 
@@ -29,14 +33,6 @@ use Mockery\MockInterface;
  * store, stock reserved with the order, and Stripe called only outside transactions. Only
  * StripeGateway is mocked.
  */
-
-/**
- * @return array<string, string>
- */
-function shippingAddress(string $line1 = '1 Nile St'): array
-{
-    return ['recipient_name' => 'Mona Adel', 'line1' => $line1, 'city' => 'Cairo', 'postal_code' => '11511', 'country' => 'EG'];
-}
 
 function variantInCartOf(User $shopper, Store $store, int $stock, int $quantity, int $priceCents = 14000): ProductVariant
 {
@@ -70,6 +66,27 @@ function fakeStripeSessions(): object
     });
 
     return $calls;
+}
+
+/**
+ * Checks out once. The closure ends the new order while Stripe is still opening its page, cs_test_1.
+ *
+ * @param  Closure(Order): mixed  $endTheOrder
+ */
+function checkoutWhoseOrderEndsWhileThePageOpens(Closure $endTheOrder): TestResponse
+{
+    $shopper = User::factory()->create();
+    $store = Store::factory()->sellable()->create();
+    variantInCartOf($shopper, $store, stock: 5, quantity: 2);
+    test()->mock(StripeGateway::class, fn (MockInterface $stripe) => $stripe->shouldReceive('createCheckoutSession')->once()
+        ->andReturnUsing(function () use ($endTheOrder): array {
+            $endTheOrder(Order::query()->sole());
+
+            return ['id' => 'cs_test_1', 'url' => 'https://checkout.stripe.test/cs_test_1'];
+        }));
+    Sanctum::actingAs($shopper);
+
+    return test()->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress()]);
 }
 
 describe('US1 AC3 new checkout', function () {
@@ -422,6 +439,43 @@ describe('US1 AC6 FR-024 failed checkouts', function () {
         expect(Order::query()->where('status', OrderStatus::PendingPayment)->count())->toBe(0)
             ->and($variant->fresh()->reserved)->toBe(0)
             ->and($shopper->cartItems()->sole()->quantity)->toBe(2);
+    });
+});
+
+describe('an order that ends while its payment page is being opened', function () {
+    it('keeps the page\'s id on the order but gives out no address', function (Closure $endTheOrder, int $status, string $code, ?string $retryAfter) {
+        $response = checkoutWhoseOrderEndsWhileThePageOpens($endTheOrder);
+
+        $response->assertStatus($status)->assertJsonPath('code', $code);
+        expect($response->headers->get('Retry-After'))->toBe($retryAfter)
+            ->and($response->getContent())->not->toContain('checkout.stripe.test');
+        expect(Order::query()->sole())
+            ->status->toBe(OrderStatus::Expired)
+            ->stripe_checkout_session_id->toBe('cs_test_1');
+        expect(InventoryMovement::query()->where('type', InventoryMovementType::Release)->count())->toBe(1);
+    })->with([
+        'the store was suspended' => [fn (Order $order) => suspendStore($order->store), 404, 'STORE_UNAVAILABLE', null],
+        'the store still sells' => [
+            fn (Order $order) => app(CloseUnpaidOrder::class)->handle($order, OrderStatusReason::CustomerAbandoned),
+            429,
+            'TOO_MANY_REQUESTS',
+            '5',
+        ],
+    ]);
+
+    it('refunds a payment made on a page that was saved after its order ended', function () {
+        Queue::fake([RefundOrder::class]);
+        checkoutWhoseOrderEndsWhileThePageOpens(fn (Order $order) => suspendStore($order->store));
+        $order = Order::query()->sole();
+        // The webhook needs the real gateway again, to verify Stripe's signature.
+        $this->app->forgetInstance(StripeGateway::class);
+
+        deliverPaidSession($order, sessionChanges: ['amount_total' => $order->grand_total_cents]);
+
+        expect($order->fresh())
+            ->status->toBe(OrderStatus::Expired)
+            ->payment_status->toBe(PaymentStatus::RefundPending);
+        Queue::assertPushed(RefundOrder::class, 1);
     });
 });
 

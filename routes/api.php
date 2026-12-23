@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Admin\CategoryController;
+use App\Http\Controllers\Api\Admin\StoreController as AdminStoreController;
 use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
 use App\Http\Controllers\Api\Customer\CartController;
@@ -123,14 +124,18 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::get('inventory/movements', [InventoryMovementController::class, 'index'])->name('inventory.movements.index');
     });
 
-    // Admin: platform admins only
-    Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
+    // Admin: platform admins only; demo accounts can only read
+    Route::middleware(['admin', 'demo.readonly'])->prefix('admin')->name('admin.')->group(function () {
         Route::get('categories', [CategoryController::class, 'index'])->name('categories.index');
         Route::post('categories', [CategoryController::class, 'store'])->name('categories.store');
         Route::patch('categories/{category}', [CategoryController::class, 'update'])->whereNumber('category')->name('categories.update');
         Route::delete('categories/{category}', [CategoryController::class, 'destroy'])->whereNumber('category')->name('categories.destroy');
+        Route::get('stores', [AdminStoreController::class, 'index'])->name('stores.index');
+        Route::get('stores/{store}', [AdminStoreController::class, 'show'])->whereNumber('store')->name('stores.show');
         Route::post('stores/{store}/approve', [StoreReviewController::class, 'approve'])->whereNumber('store')->name('stores.approve');
         Route::post('stores/{store}/reject', [StoreReviewController::class, 'reject'])->whereNumber('store')->name('stores.reject');
+        Route::post('stores/{store}/suspend', [StoreReviewController::class, 'suspend'])->whereNumber('store')->name('stores.suspend');
+        Route::post('stores/{store}/reactivate', [StoreReviewController::class, 'reactivate'])->whereNumber('store')->name('stores.reactivate');
     });
 });
 

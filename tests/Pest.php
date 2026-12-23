@@ -8,13 +8,20 @@ use App\Domain\Inventory\Actions\ReserveStock;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderItem;
+use App\Domain\Payments\Data\ExpireSessionRequest;
 use App\Domain\Payments\Models\PaymentEvent;
+use App\Domain\Payments\StripeGateway;
+use App\Domain\Stores\Actions\ChangeStoreStatus;
+use App\Domain\Stores\Enums\StoreActorType;
+use App\Domain\Stores\Enums\StoreStatus;
+use App\Domain\Stores\Models\Store;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
+use Mockery\MockInterface;
 use Tests\TestCase;
 
 /*
@@ -163,6 +170,41 @@ function reservedOrder(array $attributes = []): Order
     app(ReserveStock::class)->handle($order, OrderActorType::Customer, $order->user_id);
 
     return $order->refresh();
+}
+
+/**
+ * @return array<string, string>
+ */
+function shippingAddress(string $line1 = '1 Nile St'): array
+{
+    return ['recipient_name' => 'Mona Adel', 'line1' => $line1, 'city' => 'Cairo', 'postal_code' => '11511', 'country' => 'EG'];
+}
+
+/**
+ * Records which payment pages Stripe is asked to close, in order; the closure can answer differently.
+ *
+ * @param  (Closure(ExpireSessionRequest): void)|null  $answer
+ * @return ArrayObject<int, string> session ids
+ */
+function recordClosedPages(?Closure $answer = null): ArrayObject
+{
+    $sessionIds = new ArrayObject;
+
+    test()->mock(StripeGateway::class, fn (MockInterface $stripe) => $stripe->shouldReceive('expireCheckoutSession')
+        ->andReturnUsing(function (ExpireSessionRequest $request) use ($sessionIds, $answer): void {
+            $sessionIds->append($request->checkoutSessionId);
+            $answer?->__invoke($request);
+        }));
+
+    return $sessionIds;
+}
+
+/**
+ * Suspends the store through its only writer, which also queues the ending of its unpaid orders.
+ */
+function suspendStore(Store $store): void
+{
+    app(ChangeStoreStatus::class)->handle($store, StoreStatus::Suspended, StoreActorType::System, reason: 'Counterfeit goods');
 }
 
 /**

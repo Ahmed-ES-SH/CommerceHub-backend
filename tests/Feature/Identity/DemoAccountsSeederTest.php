@@ -47,7 +47,7 @@ describe('US-DEMO-01 demo accounts', function () {
         Queue::fake([RevalidateStorefront::class]);
         $this->seed(DemoAccountsSeeder::class);
         $store = Store::query()->sole();
-        app(ChangeStoreStatus::class)->handle($store, StoreStatus::Suspended, StoreActorType::System);
+        app(ChangeStoreStatus::class)->handle($store, StoreStatus::Suspended, StoreActorType::System, reason: 'Policy review');
 
         $this->seed(DemoAccountsSeeder::class);
 

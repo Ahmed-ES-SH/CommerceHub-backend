@@ -77,6 +77,30 @@ describe('US5 AC1 abandon an unpaid order', function () {
         $this->postJson("/api/orders/{$order->number}/abandon")->assertOk()->assertJsonPath('data.status', 'expired');
     });
 
+    it('closes a payment page that was saved after the order was read without one', function () {
+        $order = reservedOrder(['stripe_checkout_session_id' => null, 'checkout_url' => null]);
+        $outsideLevel = DB::transactionLevel();
+        $levels = [];
+        $closedPages = recordClosedPages(function () use (&$levels): void {
+            $levels[] = DB::transactionLevel();
+        });
+        // StartCheckout saves the page after this request has read the order and before it locks it.
+        $isSaved = false;
+        DB::beforeStartingTransaction(function () use ($order, &$isSaved): void {
+            if (! $isSaved) {
+                $isSaved = true;
+                Order::query()->whereKey($order->id)->update(['stripe_checkout_session_id' => 'cs_saved_late']);
+            }
+        });
+        Sanctum::actingAs($order->user);
+
+        $this->postJson("/api/orders/{$order->number}/abandon")->assertOk()->assertJsonPath('data.status', 'expired');
+
+        expect($closedPages->getArrayCopy())->toBe(['cs_saved_late'])
+            ->and($levels)->toBe([$outsideLevel])
+            ->and(OrderStatusChange::query()->count())->toBe(1);
+    });
+
     it('returns 200 and changes nothing the second time', function () {
         $order = reservedOrder();
         whenStripeClosesThePage(fn () => null);

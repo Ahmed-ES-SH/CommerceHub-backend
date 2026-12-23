@@ -28,7 +28,7 @@ arrives after a later one. Any other event that a handler ignores is logged as a
 | `checkout.session.completed` (any other `payment_status`) | Ignored: no money has arrived | US-CHK-03 |
 | `checkout.session.async_payment_succeeded` | Same as completed (defensive) | §12.2 |
 | `checkout.session.async_payment_failed` | Release, `expired/failed`, `ASYNC_PAYMENT_FAILED` | US-CHK-04 |
-| `checkout.session.expired` | Release, release coupon, `expired/unpaid`, `SESSION_EXPIRED` (no-op if already expired) | US-CHK-04 |
+| `checkout.session.expired` | Release, release coupon, `expired/unpaid`; reason `STORE_SUSPENDED` when the order's store is suspended (read without a lock), otherwise `SESSION_EXPIRED` (no-op if already expired) | US-CHK-04, US-STORE-04 |
 | `refund.created`, `refund.updated` (`pending` or `requires_action`) | The refund id is saved; the state stays `refund_pending` | US-ORD-03 AC3 |
 | `refund.created`, `refund.updated` (`succeeded`) | `refund_pending → refunded`, `refunded_at`; refund email (planned, plan 15). No ledger entry: `CancelPaidOrder` already wrote it | US-ORD-03 AC3, FR-010 |
 | `refund.created`, `refund.updated`, `refund.failed` (`failed` or `canceled`) | `refund_pending → refund_failed`, or `refunded → refund_failed` when the refund fails after it succeeded; final. Stripe's reason stored, or the refund's status when Stripe gives none; alert `refund_failed`, "refund delayed" email (planned, plan 15). The ledger does not change | US-ORD-03 AC3 |
@@ -76,6 +76,17 @@ never overwrites an event that another try has already finished (`processed` or 
   Stripe receives the request), `success_url` and `cancel_url`
   ([customer.md](customer.md) §Checkout and orders). `FRONTEND_URL` and `STRIPE_PMC_ID` are checked before
   any stock is reserved.
+- **The new session's id** is saved under the order's lock, also when the order ended while Stripe was
+  answering, because a late payment is only refunded when the id is known. The address of an ended
+  order's page is not given out ([customer.md](customer.md) §Checkout and orders).
+- **Ending an unpaid order** closes its page, then locks the order. The order ends only if it still has
+  the page that was closed, or still none; a page saved in between is closed first. An order only ever
+  gets one page.
+- **`ExpireSuspendedStoreOrder`** is sent after the commit of a suspension, one per order that waits for
+  payment. It closes the page and ends the order with `STORE_SUSPENDED`; 5 tries with the waits of
+  `RefundOrder`, and only a Stripe failure is tried again. Closing the page makes Stripe send
+  `checkout.session.expired`, which can arrive before the job ends the order. After a quick
+  reactivation that event can still record `SESSION_EXPIRED`.
 - **`RefundOrder`** is sent after the commit and first checks that the order still needs a refund. When
   the request keeps failing, it raises a `refund_failed` alert and the order stays `refund_pending`,
   because Stripe may have made the refund.
