@@ -5,6 +5,8 @@ use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
 use App\Domain\Inventory\Actions\ReserveStock;
+use App\Domain\Orders\Actions\AdvanceFulfillment;
+use App\Domain\Orders\Enums\FulfillmentStatus;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderItem;
@@ -266,4 +268,30 @@ function deliverPaidSession(
         'payment_intent' => 'pi_test_1',
         ...$sessionChanges,
     ]);
+}
+
+/**
+ * reservedOrder() once its payment arrived: confirmed, 2 units sold, 3 left on hand and the store
+ * credited with 12400 cents.
+ */
+function paidOrder(): Order
+{
+    $order = reservedOrder();
+    deliverPaidSession($order);
+
+    return $order->refresh();
+}
+
+/**
+ * Moves a paid order's delivery forward to the step, one step at a time, as its seller.
+ */
+function advanceDelivery(Order $order, FulfillmentStatus $to): Order
+{
+    $vendorId = $order->store->owner_id;
+
+    foreach (array_slice(FulfillmentStatus::cases(), 1, array_search($to, FulfillmentStatus::cases(), true)) as $step) {
+        app(AdvanceFulfillment::class)->handle($order, $step, $vendorId);
+    }
+
+    return $order;
 }
