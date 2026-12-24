@@ -85,13 +85,106 @@ paid out by an admin (FR-010, data-model.md §VendorLedgerEntry).
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/vendor/balance` | — | `{ available_cents, pending_cents, next_available_at }` | — | FR-010, US-STORE-05 |
-| `GET /api/vendor/ledger` | `?type=&page=` | `LedgerEntry[]` newest first | — | FR-010 |
-| `GET /api/vendor/payouts` | `?page=` | `Payout[]` newest first | — | FR-010 |
+| `GET /api/vendor/balance` | — | `VendorBalance` (below) | — | FR-010, US-STORE-05 |
+| `GET /api/vendor/ledger` | `?type=&sort=&page=&per_page=` (below) | `LedgerEntry[]`, paginated, with `meta.counts` | `422` | FR-010 |
+| `GET /api/vendor/payouts` | `?page=&per_page=` | `Payout[]`, paginated, newest first | `422` | FR-010 |
 
-`LedgerEntry` = `{ id, type, amount_cents, order: { number } | null, payout_id, available_at,
-created_at }`. `Payout` = `{ id, amount_cents, reference, note, paid_at }`. The vendor sees `note`, so
-the admin form calls it "Note for the store".
+Every endpoint above also answers `401 UNAUTHENTICATED` without a valid token, `403 FORBIDDEN` to a
+user without a store and `429 TOO_MANY_REQUESTS`. A suspended store reads them like any other.
+
+### Balance
+
+**`VendorBalance`**. Every amount is in integer cents.
+
+| Field | Type | Content |
+|---|---|---|
+| `available_cents` | integer | The sum of the ledger entries whose `available_at` is now or past. May be negative |
+| `pending_cents` | integer | What is on hold: the sum of the entries whose `available_at` is still ahead |
+| `next_available_at` | string \| null | The earliest `available_at` still ahead; `null` without one. It can name a day that brings nothing (a sale refunded during its hold), which `release_days` leaves out |
+| `totals` | object (below) | How the balance adds up |
+| `release_days` | `{ date: string, amount_cents: integer }[]` | The next three UTC days, at most, on which money on hold is released, earliest first. `date` is `YYYY-MM-DD`; `amount_cents` is the sum of that day's entries. A day that adds up to zero is left out and doesn't count among the three. `[]` when no day is left |
+| `later_cents` | integer | What is on hold after the days in `release_days`. Their `amount_cents` plus `later_cents` equal `pending_cents` |
+| `owed_refunds` | `{ id: integer, order_number: string, amount_cents: integer, created_at: string }[]` | The refunds behind a debt (below); `[]` unless `available_cents` is below zero |
+
+`totals`:
+
+| Field | Type | Content |
+|---|---|---|
+| `customers_paid_cents` | integer | The sum of `grand_total_cents` of the counted orders: the store's orders that have a `sale_credit` and no `refund_debit` |
+| `orders_count` | integer | The number of counted orders |
+| `platform_fee_cents` | integer | The sum of `platform_fee_cents` of the counted orders |
+| `paid_out_cents` | integer | The sum of the store's payouts |
+| `payouts_count` | integer | The number of the store's payouts |
+| `balance_cents` | integer | `available_cents + pending_cents`. May be negative |
+
+The counted orders come from the ledger, not from the order statuses: an order that was never
+credited (wrong amount) doesn't count. It is always true that
+`customers_paid_cents − platform_fee_cents − paid_out_cents = balance_cents`.
+
+`available_cents`, `pending_cents`, `next_available_at`, `totals`, `release_days` and `later_cents`
+are read in one statement with one clock, so they always add up. `owed_refunds` is read separately.
+
+**`owed_refunds`.** The newest refunds (`created_at`, then `id`, highest first) that were taken from
+the available balance (`taken_from: "available"`, §History), as many as needed until together
+they cover the debt. Older ones were already paid off by later sales. Refunds taken from pending never
+appear. `id` is the ledger entry's, `order_number` its order's, `amount_cents` is negative, as in the
+ledger, and `created_at` is when the refund was taken back.
+
+### History
+
+`GET /api/vendor/ledger`. An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `type` | `sale_credit`, `refund_debit`, `payout_debit` | none: every type |
+| `sort` | `oldest`, `highest`, `lowest` | none: newest first |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 100 | `20` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field.
+
+**Order.** Without `sort`, newest first (`created_at`, then `id`, highest first). `oldest` is the
+reverse (lowest first). `highest` and `lowest` are by the signed `amount_cents`, and entries with the
+same amount are listed newest first (`created_at`, then `id`), so pages are stable.
+
+**Answer.** `{ data: LedgerEntry[], links, meta }`, the usual paginator. A page past the last one has
+an empty `data`. `meta.total` is the number of entries that match `type`.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.counts` | `{ sale_credit, refund_debit, payout_debit }` (integers) | The entries of each type in the store's whole ledger. `type`, `sort`, `page` and `per_page` don't change them. All zero means the store has no history |
+
+The number of queries doesn't grow with the number of entries.
+
+**`LedgerEntry`**
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `type` | `sale_credit` \| `refund_debit` \| `payout_debit` | |
+| `amount_cents` | integer | Signed: positive for `sale_credit`, negative for the other two |
+| `order` | `{ number: string }` \| null | The order of a `sale_credit` or `refund_debit`; `null` for `payout_debit` |
+| `payout_id` | integer \| null | The payout of a `payout_debit`; `null` otherwise |
+| `available_at` | string | When the amount counts as available; it may be past |
+| `created_at` | string | When the entry was written |
+| `order_total_cents` | integer \| null | `sale_credit`: the order's `grand_total_cents`; `null` otherwise |
+| `platform_fee_cents` | integer \| null | `sale_credit`: the order's `platform_fee_cents`, so `amount_cents` is `order_total_cents − platform_fee_cents`; `null` otherwise |
+| `reference` | string \| null | `payout_debit`: the payout's `reference`; `null` when it has none and on other types |
+| `note` | string \| null | `payout_debit`: the payout's `note`; `null` when it has none and on other types |
+| `on_hold` | boolean | `available_at` is still ahead |
+| `taken_from` | `pending` \| `available` \| null | `refund_debit` only, `null` on other types: where the refund was taken from |
+
+**`taken_from`.** `pending` when the refund's `available_at` equals the `available_at` of the order's
+`sale_credit`, `available` when it is later. It never changes, also not after the hold ends. Known
+limit: a cancel in the same second the hold ends says `pending`; the amounts are still right.
+
+### Payouts
+
+`Payout` = `{ id: integer, amount_cents: integer, reference: string | null, note: string | null,
+paid_at: string }`. `amount_cents` is positive. Payouts are ordered by `paid_at`, then `id`, highest
+first. `page` (default `1`) and `per_page` (1 to 100, default `20`) page them. The vendor sees
+`reference` and `note`, so the admin form calls the latter "Note for the store". The demo vendor reads
+both too, here and in the history.
 
 ## Catalog
 

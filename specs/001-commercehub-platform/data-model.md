@@ -358,11 +358,14 @@ of an order is `grand_total_cents − platform_fee_cents`.
   `available_at ≤ now`; `pending` = sum of the rest. Both are computed, never stored. `available`
   may be negative: a `refund_debit` on a credit that was already paid out is not blocked, later
   credits net it off, and no payout passes while `available ≤ 0` (PRD OQ-15, 2026-12-10).
-- **Payout** (App): `RecordVendorPayout` locks the store row, recomputes `available`, refuses
-  `amount_cents > available` with `422 INSUFFICIENT_BALANCE`, then writes the `vendor_payouts` row
-  (`amount_cents > 0`, optional `reference` and `note`, `paid_by`, `paid_at`) and its
-  `payout_debit` in one transaction. Money is not sent anywhere: the payout records a transfer made
-  outside the platform.
+- **Payout** (App): `RecordVendorPayout` runs in one transaction. It first locks the store row
+  `FOR UPDATE`. A ledger insert holds a key lock on that row, so a cancel and a payout wait for each
+  other. It then refuses with `409 PAYOUTS_CHANGED` when the sum of the store's payouts differs from
+  the request's `paid_out_cents_seen`, so one payout isn't recorded twice. It reads `available` with
+  the clock read after the lock and refuses `amount_cents > available` with
+  `422 INSUFFICIENT_BALANCE`. Otherwise it writes the `vendor_payouts` row (`amount_cents > 0`,
+  optional `reference` and `note`, `paid_by`, `paid_at`) and its `payout_debit`. Money is not sent
+  anywhere: the payout records a transfer made outside the platform.
 - A `refund_debit` is exactly the order's `sale_credit` negated, never an amount computed again. An
   order without a credit gets no debit.
 - A late payment on an expired order never confirms it, so it gets no `sale_credit` and its
@@ -395,6 +398,7 @@ When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of 
 | Email | first letter and dots, `o•••@•••` |
 | Address and phone | `city` and `country` only; on an order `line1`, `line2`, `state`, `postal_code` and `phone` are `null` |
 | The note of a resolved alert | `null`, whoever wrote it: its free text may name anyone |
+| The `reference` and `note` of a payout | to the demo admin only: `null`, whoever wrote them, with `is_hidden: true`: the free text may hold a bank reference or a name. The seller's own views send both, to the demo vendor too |
 
 - Covers users, store owners, customers, the people in a store's status history and in an order's
   history (`actor_name`), the people who resolved alerts or recorded payouts, subscribers and the CSV
