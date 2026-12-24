@@ -2,17 +2,26 @@
 
 namespace App\Domain\Orders\Models;
 
+use App\Domain\Alerts\Models\AdminAlert;
 use App\Domain\Coupons\Models\Coupon;
+use App\Domain\Demo\Support\PersonalDataMask;
 use App\Domain\Identity\Models\User;
+use App\Domain\Inventory\Enums\InventoryMovementType;
+use App\Domain\Inventory\Models\InventoryMovement;
+use App\Domain\Ledger\Models\VendorLedgerEntry;
 use App\Domain\Orders\Enums\FulfillmentStatus;
+use App\Domain\Orders\Enums\OrderSort;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Stores\Models\Store;
+use Closure;
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Refreshes;
 use Illuminate\Database\Eloquent\Attributes\RouteKey;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -64,6 +73,94 @@ class Order extends Model
             'shipped_at' => 'datetime',
             'delivered_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The lines in the order of the lines, each with its product and photos: what items, a first item
+     * and an item count are built from.
+     *
+     * @return array<string, Closure|string>
+     */
+    public static function itemRelations(): array
+    {
+        return [
+            'items' => fn (HasMany $items) => $items->orderBy('id'),
+            // The relation sorts by `sort_order`; the id decides between equal ones.
+            'items.variant.product.images' => fn (HasMany $images) => $images->orderBy('id'),
+        ];
+    }
+
+    /**
+     * What "One order in full" reads (contracts/customer.md §Order shapes).
+     *
+     * @return array<int|string, Closure|string>
+     */
+    public static function detailRelations(): array
+    {
+        return [
+            'user',
+            ...self::itemRelations(),
+            'statusChanges' => fn (HasMany $changes) => $changes->orderBy('id'),
+        ];
+    }
+
+    /**
+     * What OrderShareResource reads.
+     *
+     * @return list<string>
+     */
+    public static function shareRelations(): array
+    {
+        return ['ledgerEntries', 'restockMovements'];
+    }
+
+    /**
+     * An `ILIKE` pattern for any text that contains the search. `%`, `_` and `\` are matched as written.
+     */
+    public static function searchPattern(string $search): string
+    {
+        return '%'.addcslashes($search, '\%_').'%';
+    }
+
+    /**
+     * Newest first unless another sort is asked. The id breaks ties, so an order never shows on two
+     * pages.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function sorted(Builder $query, ?OrderSort $sort = null): void
+    {
+        if ($sort === OrderSort::Oldest) {
+            $query->oldest()->orderBy('id');
+
+            return;
+        }
+
+        match ($sort) {
+            OrderSort::Highest => $query->orderByDesc('grand_total_cents'),
+            OrderSort::Lowest => $query->orderBy('grand_total_cents'),
+            null => null,
+        };
+
+        $query->latest()->orderByDesc('id');
+    }
+
+    /**
+     * Orders whose number or customer's name contains the search. A name that is hidden from the
+     * viewer never matches, so a search can't uncover it.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function matchingNumberOrCustomer(Builder $query, string $search, User $viewer): void
+    {
+        $pattern = self::searchPattern($search);
+
+        $query->where('number', 'ilike', $pattern)
+            ->orWhereHas('user', fn (Builder $customer) => $customer
+                ->where('name', 'ilike', $pattern)
+                ->when(PersonalDataMask::hidesRealPeople($viewer), fn (Builder $visible) => $visible->where('is_demo', true)));
     }
 
     /**
@@ -122,5 +219,33 @@ class Order extends Model
     public function statusChanges(): HasMany
     {
         return $this->hasMany(OrderStatusChange::class);
+    }
+
+    /**
+     * Every alert raised about the order, open and resolved.
+     *
+     * @return HasMany<AdminAlert, $this>
+     */
+    public function alerts(): HasMany
+    {
+        return $this->hasMany(AdminAlert::class);
+    }
+
+    /**
+     * The order's credit to the store and, once cancelled, the debit that took it back.
+     *
+     * @return HasMany<VendorLedgerEntry, $this>
+     */
+    public function ledgerEntries(): HasMany
+    {
+        return $this->hasMany(VendorLedgerEntry::class);
+    }
+
+    /**
+     * @return HasMany<InventoryMovement, $this>
+     */
+    public function restockMovements(): HasMany
+    {
+        return $this->hasMany(InventoryMovement::class)->where('type', InventoryMovementType::Restock)->orderBy('id');
     }
 }

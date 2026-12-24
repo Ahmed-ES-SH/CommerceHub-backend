@@ -19,15 +19,19 @@ final class PersonalDataMask
     private const array VisibleAddressParts = ['city', 'country'];
 
     /**
-     * The address of an order the viewer placed. Everyone signed in with a demo login shares its
-     * orders, so they see only the city, the country and a hidden name.
+     * An order's address as the viewer may see it: the whole of it, or only the city, the country and
+     * a hidden name. A demo login sees that much of a real shopper's order, and of an order placed with
+     * a demo login, even its own: a visitor may have typed a real address there.
      *
      * @param  array<string, string>  $address  data-model.md `Order.shipping_address`
      * @return array<string, string>
      */
-    public static function ownShippingAddress(User $viewer, array $address): array
+    public static function shippingAddress(User $viewer, User $shopper, array $address): array
     {
-        if ($viewer->demo_role === null) {
+        $isDemoViewer = $viewer->demo_role !== null;
+        $isHidden = $isDemoViewer && ($shopper->demo_role !== null || self::hides($viewer, $shopper));
+
+        if (! $isHidden) {
             return $address;
         }
 

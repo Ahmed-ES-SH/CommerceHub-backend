@@ -3,12 +3,20 @@
 use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Identity\Enums\DemoRole;
 use App\Domain\Identity\Models\User;
+use App\Domain\Orders\Actions\TransitionOrder;
+use App\Domain\Orders\Data\OrderTransition;
+use App\Domain\Orders\Enums\FulfillmentStatus;
 use App\Domain\Orders\Enums\OrderActorType;
+use App\Domain\Orders\Enums\OrderStatus;
+use App\Domain\Orders\Enums\OrderStatusReason;
+use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderItem;
 use App\Domain\Orders\Models\OrderStatusChange;
+use App\Domain\Payments\Models\PaymentEvent;
 use App\Domain\Stores\Models\Store;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\Fluent\AssertableJson;
 use Laravel\Sanctum\Sanctum;
 
 /*
@@ -39,15 +47,18 @@ describe('US-ORD-04 order details', function () {
             'product_name' => 'Hoodie', 'variant_label' => 'M', 'sku' => 'HOOD-M', 'unit_price_cents' => 5000, 'quantity' => 2,
         ]);
         ProductImage::factory()->for($item->variant->product)->create(['sort_order' => 1]);
-        $firstPhoto = ProductImage::factory()->for($item->variant->product)->create(['sort_order' => 0]);
-        OrderStatusChange::factory()->for($order)->create(['actor_type' => OrderActorType::Customer, 'actor_id' => $order->user_id]);
+        $firstPhoto = ProductImage::factory()->for($item->variant->product)->create(['sort_order' => 0, 'alt_text' => 'A grey hoodie']);
+        $placed = OrderStatusChange::factory()->for($order)->create(['actor_type' => OrderActorType::Customer, 'actor_id' => $order->user_id]);
         Sanctum::actingAs($order->user);
 
         $this->getJson("/api/orders/{$order->number}")
             ->assertOk()
             ->assertExactJson(['data' => [
                 'number' => $order->number,
-                'store' => ['id' => $order->store_id, 'slug' => 'cedar', 'name' => 'Cedar', 'theme' => ['primary' => '#112233']],
+                'store' => [
+                    'id' => $order->store_id, 'slug' => 'cedar', 'name' => 'Cedar', 'theme' => ['primary' => '#112233'],
+                    'logo' => null, 'is_available' => true,
+                ],
                 'created_at' => now()->toIso8601String(),
                 'status' => 'pending_payment',
                 'payment_status' => 'unpaid',
@@ -58,7 +69,12 @@ describe('US-ORD-04 order details', function () {
                 'tax_cents' => 1400,
                 'grand_total_cents' => 12900,
                 'coupon_code' => null,
+                'paid_at' => null,
+                'refunded_at' => null,
+                'shipped_at' => null,
+                'delivered_at' => null,
                 'items' => [[
+                    'product_id' => $item->variant->product_id,
                     'variant_id' => $item->variant_id,
                     'product_name' => 'Hoodie',
                     'product_slug' => $item->variant->product->slug,
@@ -71,15 +87,15 @@ describe('US-ORD-04 order details', function () {
                         '400' => "https://img.test/{$firstPhoto->object_key}_400.webp",
                         '800' => "https://img.test/{$firstPhoto->object_key}_800.webp",
                         '1600' => "https://img.test/{$firstPhoto->object_key}_1600.webp",
-                    ]],
+                    ], 'alt_text' => 'A grey hoodie'],
                 ]],
                 'shipping_address' => [
                     'recipient_name' => 'Mona Adel', 'line1' => '1 Nile St', 'line2' => null, 'city' => 'Cairo',
                     'state' => null, 'postal_code' => '11511', 'country' => 'EG', 'phone' => '+20100',
                 ],
                 'history' => [[
-                    'axis' => 'status', 'from' => null, 'to' => 'pending_payment',
-                    'actor_type' => 'customer', 'reason' => null, 'at' => OrderStatusChange::query()->sole()->created_at->toIso8601String(),
+                    'id' => $placed->id, 'save_id' => $placed->id, 'axis' => 'status', 'from' => null, 'to' => 'pending_payment',
+                    'actor_type' => 'customer', 'reason' => null, 'at' => $placed->refresh()->created_at->toIso8601String(),
                 ]],
                 'reserved_until' => now()->addMinutes(31)->toIso8601String(),
                 'checkout_url' => 'https://checkout.stripe.test/cs_test_1',
@@ -107,6 +123,37 @@ describe('US-ORD-04 order details', function () {
         'abandoned with time left' => [fn () => Order::factory()->expired()->create(['checkout_url' => 'https://pay.test']), null],
     ]);
 
+    it('sends when the order was paid, refunded, shipped and delivered', function () {
+        $order = Order::factory()->paid()->create([
+            'paid_at' => '2026-03-01 10:00:00',
+            'refunded_at' => '2026-03-02 11:00:00',
+            'shipped_at' => '2026-03-03 12:00:00',
+            'delivered_at' => '2026-03-04 13:00:00',
+        ]);
+        Sanctum::actingAs($order->user);
+
+        $this->getJson("/api/orders/{$order->number}")
+            ->assertOk()
+            ->assertJsonPath('data.paid_at', '2026-03-01T10:00:00+00:00')
+            ->assertJsonPath('data.refunded_at', '2026-03-02T11:00:00+00:00')
+            ->assertJsonPath('data.shipped_at', '2026-03-03T12:00:00+00:00')
+            ->assertJsonPath('data.delivered_at', '2026-03-04T13:00:00+00:00');
+    });
+
+    it('says only that the store is unavailable when it is suspended', function () {
+        $order = Order::factory()
+            ->for(Store::factory()->suspended()->state(['slug' => 'cedar', 'name' => 'Cedar', 'theme' => ['primary' => '#112233']]))
+            ->create();
+        Sanctum::actingAs($order->user);
+
+        $this->getJson("/api/orders/{$order->number}")
+            ->assertOk()
+            ->assertJson(fn (AssertableJson $json) => $json->where('data.store', [
+                'id' => $order->store_id, 'slug' => 'cedar', 'name' => 'Cedar', 'theme' => ['primary' => '#112233'],
+                'logo' => null, 'is_available' => false,
+            ])->etc());
+    });
+
     it('runs the same number of queries for one item and for four', function () {
         $queriesFor = function (int $itemCount): int {
             $order = Order::factory()->create();
@@ -123,6 +170,65 @@ describe('US-ORD-04 order details', function () {
         };
 
         expect($queriesFor(4))->toBe($queriesFor(1));
+    });
+});
+
+describe('history entries of one change', function () {
+    it('gives the entries of a payment and of a cancellation the lowest id among them as save_id', function () {
+        $order = paidOrder();
+        app(TransitionOrder::class)->handle($order, new OrderTransition(
+            status: OrderStatus::Cancelled,
+            paymentStatus: PaymentStatus::RefundPending,
+            actorType: OrderActorType::Customer,
+            actorId: $order->user_id,
+            reason: OrderStatusReason::CustomerCancelled,
+        ));
+        Sanctum::actingAs($order->user);
+
+        $history = $this->getJson("/api/orders/{$order->number}")->assertOk()->json('data.history');
+
+        [$confirmed, , $cancelled] = array_column($history, 'id');
+        expect(array_column($history, 'save_id'))->toBe([$confirmed, $confirmed, $cancelled, $cancelled]);
+    });
+
+    it('keeps two delivery steps made in the same second apart', function () {
+        $this->freezeSecond();
+        $order = Order::factory()->paid()->create();
+
+        foreach ([FulfillmentStatus::Processing, FulfillmentStatus::Shipped] as $step) {
+            app(TransitionOrder::class)->handle($order, new OrderTransition(
+                fulfillmentStatus: $step,
+                actorType: OrderActorType::Vendor,
+                actorId: $order->store->owner_id,
+            ));
+        }
+        Sanctum::actingAs($order->user);
+
+        $history = $this->getJson("/api/orders/{$order->number}")->assertOk()->json('data.history');
+
+        expect($history)->toHaveCount(2)
+            ->and(array_column($history, 'save_id'))->toBe(array_column($history, 'id'));
+    });
+
+    it('groups older entries of different times by their actor and cause', function () {
+        $order = Order::factory()->paid()->create();
+        [$paid, $refunded, $failed] = PaymentEvent::factory()->count(3)->create()->modelKeys();
+        $ids = collect([
+            ['status', 'pending_payment', 'confirmed', 'stripe', null, $paid],
+            ['payment_status', 'unpaid', 'paid', 'stripe', null, $paid],
+            ['status', 'confirmed', 'cancelled', 'admin', 'ADMIN_CANCELLED', null],
+            ['payment_status', 'paid', 'refund_pending', 'admin', 'ADMIN_CANCELLED', null],
+            ['payment_status', 'refund_pending', 'refunded', 'stripe', null, $refunded],
+            ['payment_status', 'refunded', 'refund_failed', 'stripe', null, $failed],
+        ])->map(fn (array $row, int $secondsLater) => OrderStatusChange::factory()->for($order)->create([
+            'axis' => $row[0], 'from_value' => $row[1], 'to_value' => $row[2], 'actor_type' => $row[3],
+            'reason' => $row[4], 'payment_event_id' => $row[5], 'created_at' => now()->addSeconds($secondsLater),
+        ])->id)->all();
+        Sanctum::actingAs($order->user);
+
+        $history = $this->getJson("/api/orders/{$order->number}")->assertOk()->json('data.history');
+
+        expect(array_column($history, 'save_id'))->toBe([$ids[0], $ids[0], $ids[2], $ids[2], $ids[4], $ids[5]]);
     });
 });
 

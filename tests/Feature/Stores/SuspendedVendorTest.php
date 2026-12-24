@@ -4,9 +4,8 @@ use App\Domain\Catalog\Models\Product;
 use App\Domain\Stores\Models\Store;
 
 /*
- * A suspended seller can read everything and change nothing but fulfillment (US6 AC5, FR-008). The
- * fulfillment and cancel routes don't exist yet (plan 08). The change is refused before the record
- * is looked up, so the ids need not exist.
+ * A suspended seller can read everything and change nothing but fulfillment (US6 AC5, FR-008). A
+ * refused change is refused before the record is looked up, so the ids need not exist.
  */
 
 it('returns 403 STORE_NOT_WRITABLE for every change by a suspended seller', function (string $method, string $path) {
@@ -32,7 +31,18 @@ it('returns 403 STORE_NOT_WRITABLE for every change by a suspended seller', func
     'adjust stock' => ['POST', 'variants/1/stock-adjustments'],
     'adjust a product\'s stock' => ['POST', 'products/1/stock-adjustments'],
     'rename option names' => ['POST', 'products/1/option-renames'],
+    'cancel an order' => ['POST', 'orders/CH-000001/cancel'],
 ]);
+
+it('still moves the delivery of an order for a suspended seller', function () {
+    $order = paidOrder();
+    suspendStore($order->store);
+
+    $this->actingAs($order->store->owner)
+        ->postJson("/api/vendor/orders/{$order->number}/fulfillment", ['to' => 'processing'])
+        ->assertOk()
+        ->assertJsonPath('data.fulfillment_status', 'processing');
+});
 
 it('still answers the reads of a suspended seller', function (string $path) {
     $store = Store::factory()->suspended()->create();
@@ -41,4 +51,4 @@ it('still answers the reads of a suspended seller', function (string $path) {
     $this->actingAs($store->owner)
         ->getJson('/api/vendor/'.str_replace('{product}', (string) $product->id, $path))
         ->assertOk();
-})->with(['store', 'store/history', 'balance', 'ledger', 'payouts', 'products', 'products/{product}', 'inventory/movements']);
+})->with(['store', 'store/history', 'balance', 'ledger', 'payouts', 'products', 'products/{product}', 'inventory/movements', 'orders']);
