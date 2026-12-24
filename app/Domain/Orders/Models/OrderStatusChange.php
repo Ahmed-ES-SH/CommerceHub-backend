@@ -46,6 +46,38 @@ class OrderStatusChange extends Model
     }
 
     /**
+     * Which save wrote each change: the lowest id among the changes of that save. The changes of one
+     * save share their actor and their cause, a reason or a payment event; a change without a cause is
+     * a save of its own. Older saves gave each of their changes its own time, so the time can't tell.
+     *
+     * @param  iterable<self>  $history  one order's changes, lowest id first
+     * @return array<int, int> keyed by change id
+     */
+    public static function saveIds(iterable $history): array
+    {
+        $saveIds = [];
+        $firstIdOfCause = [];
+
+        foreach ($history as $change) {
+            if ($change->reason === null && $change->payment_event_id === null) {
+                $saveIds[$change->id] = $change->id;
+
+                continue;
+            }
+
+            $cause = implode('|', [
+                $change->actor_type->value,
+                $change->actor_id,
+                $change->reason?->value,
+                $change->payment_event_id,
+            ]);
+            $saveIds[$change->id] = $firstIdOfCause[$cause] ??= $change->id;
+        }
+
+        return $saveIds;
+    }
+
+    /**
      * @return BelongsTo<Order, $this>
      */
     public function order(): BelongsTo

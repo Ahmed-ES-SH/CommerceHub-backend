@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Controllers\Api\Admin\AlertController;
 use App\Http\Controllers\Api\Admin\CategoryController;
+use App\Http\Controllers\Api\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\Admin\StoreController as AdminStoreController;
 use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
@@ -23,6 +25,7 @@ use App\Http\Controllers\Api\Public\StorefrontController;
 use App\Http\Controllers\Api\Public\VariantAvailabilityController;
 use App\Http\Controllers\Api\Vendor\BalanceController;
 use App\Http\Controllers\Api\Vendor\InventoryMovementController;
+use App\Http\Controllers\Api\Vendor\OrderController as VendorOrderController;
 use App\Http\Controllers\Api\Vendor\ProductController;
 use App\Http\Controllers\Api\Vendor\ProductImageController;
 use App\Http\Controllers\Api\Vendor\ProductOptionRenameController;
@@ -32,6 +35,7 @@ use App\Http\Controllers\Api\Vendor\StoreController as VendorStoreController;
 use App\Http\Controllers\Api\Vendor\StoreLogoController;
 use App\Http\Controllers\Api\Vendor\VariantController;
 use App\Http\Controllers\Api\Webhooks\StripeWebhookController;
+use App\Http\Middleware\EnsureStoreWritable;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -90,9 +94,11 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::post('/', [CheckoutController::class, 'store'])->middleware('throttle:checkout')->name('store');
     });
 
+    Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
     Route::get('orders/{number}', [OrderController::class, 'show'])->name('orders.show');
     Route::post('orders/{number}/abandon', [OrderController::class, 'abandon'])->middleware('throttle:checkout')->name('orders.abandon');
     Route::get('orders/{number}/status', OrderStatusController::class)->name('orders.status');
+    Route::post('orders/{number}/cancel', [OrderController::class, 'cancel'])->name('orders.cancel');
 
     // Vendor: the user's own store; mutations blocked while suspended
     Route::middleware(['vendor', 'store.writable'])->prefix('vendor')->name('vendor.')->group(function () {
@@ -129,6 +135,12 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::get('products', [ProductController::class, 'index'])->name('products.index');
         Route::get('products/{product}', [ProductController::class, 'show'])->whereNumber('product')->name('products.show');
         Route::get('inventory/movements', [InventoryMovementController::class, 'index'])->name('inventory.movements.index');
+        Route::get('orders', [VendorOrderController::class, 'index'])->name('orders.index');
+        Route::get('orders/{number}', [VendorOrderController::class, 'show'])->name('orders.show');
+        // A suspended store still has to deliver what it already sold.
+        Route::post('orders/{number}/fulfillment', [VendorOrderController::class, 'advance'])
+            ->withoutMiddleware(EnsureStoreWritable::class)->name('orders.fulfillment');
+        Route::post('orders/{number}/cancel', [VendorOrderController::class, 'cancel'])->name('orders.cancel');
     });
 
     // Admin: platform admins only; demo accounts can only read
@@ -143,6 +155,10 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::post('stores/{store}/reject', [StoreReviewController::class, 'reject'])->whereNumber('store')->name('stores.reject');
         Route::post('stores/{store}/suspend', [StoreReviewController::class, 'suspend'])->whereNumber('store')->name('stores.suspend');
         Route::post('stores/{store}/reactivate', [StoreReviewController::class, 'reactivate'])->whereNumber('store')->name('stores.reactivate');
+        Route::get('orders', [AdminOrderController::class, 'index'])->name('orders.index');
+        Route::get('orders/{order}', [AdminOrderController::class, 'show'])->name('orders.show');
+        Route::post('orders/{order}/cancel', [AdminOrderController::class, 'cancel'])->name('orders.cancel');
+        Route::post('alerts/{alert}/resolve', [AlertController::class, 'resolve'])->whereNumber('alert')->name('alerts.resolve');
     });
 });
 

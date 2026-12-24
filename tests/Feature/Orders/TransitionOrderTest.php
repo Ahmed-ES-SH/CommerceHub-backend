@@ -154,6 +154,24 @@ describe('FR-029 TransitionOrder', function () {
         expect(historyOf($order))->toBe([]);
     });
 
+    it('stamps one time on the order and on every history row of one save', function () {
+        $order = Order::factory()->paid()->create();
+        // A clock that has moved on by a second at every look.
+        $start = now();
+        $secondsPassed = 0;
+        Carbon::setTestNow(function () use ($start, &$secondsPassed) {
+            return $start->copy()->addSeconds($secondsPassed++);
+        });
+
+        app(TransitionOrder::class)->handle($order, new OrderTransition(status: OrderStatus::Cancelled, paymentStatus: PaymentStatus::RefundPending));
+
+        $order->refresh();
+        expect($order->refund_requested_at)->toEqual($order->cancelled_at)
+            ->and(OrderStatusChange::query()->where('order_id', $order->id)->get())
+            ->toHaveCount(2)
+            ->each(fn ($change) => $change->created_at->toEqual($order->cancelled_at));
+    });
+
     it('never records an actor id for an automated actor', function () {
         $order = Order::factory()->pendingPayment()->create();
 

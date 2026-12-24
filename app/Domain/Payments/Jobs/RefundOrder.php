@@ -4,6 +4,7 @@ namespace App\Domain\Payments\Jobs;
 
 use App\Domain\Alerts\Actions\RaiseAdminAlert;
 use App\Domain\Alerts\Enums\AdminAlertType;
+use App\Domain\Alerts\Queries\ResolvedRefundAlerts;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Data\RefundRequest;
@@ -16,8 +17,9 @@ use Illuminate\Queue\Attributes\Tries;
 
 /**
  * Asks Stripe to give an order's payment back (FR-032). Safe to send more than once: the request keeps one
- * key per order, and an order that no longer needs it is left alone. Only Stripe's refund events change the
- * payment status (RefundUpdated), so a request that keeps failing leaves the order `refund_pending`.
+ * key per order, and an order that no longer needs it is left alone, as is one whose failed refund an admin
+ * has resolved, also by a try that was already waiting then. Only Stripe's refund events change the payment
+ * status (RefundUpdated), so a request that keeps failing leaves the order `refund_pending`.
  */
 #[Tries(5)]
 #[Backoff(10, 30, 60, 120)]
@@ -68,6 +70,8 @@ class RefundOrder implements ShouldQueue
     {
         $this->order->refresh();
 
-        return $this->order->payment_status === PaymentStatus::RefundPending && $this->order->stripe_refund_id === null;
+        return $this->order->payment_status === PaymentStatus::RefundPending
+            && $this->order->stripe_refund_id === null
+            && app(ResolvedRefundAlerts::class)->alerts()->where('order_id', $this->order->id)->doesntExist();
     }
 }

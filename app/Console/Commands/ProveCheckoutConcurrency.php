@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\UsesProofDatabase;
 use App\Domain\Cart\Models\CartItem;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
@@ -10,8 +11,6 @@ use App\Domain\Identity\Models\User;
 use App\Domain\Inventory\Exceptions\InsufficientStock;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Models\Order;
-use App\Domain\Payments\Data\CheckoutSessionRequest;
-use App\Domain\Payments\StripeGateway;
 use App\Domain\Stores\Models\Store;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Process\InvokedProcess;
@@ -33,6 +32,8 @@ use RuntimeException;
  */
 class ProveCheckoutConcurrency extends Command
 {
+    use UsesProofDatabase;
+
     private const int StartingGateLock = 4_202_002;
 
     private const int ClientTimeoutSeconds = 120;
@@ -48,9 +49,7 @@ class ProveCheckoutConcurrency extends Command
 
     public function handle(): int
     {
-        if ($this->laravel->isProduction()) {
-            $this->error('This command wipes its database and must not run in production.');
-
+        if ($this->isRefusedInProduction()) {
             return self::FAILURE;
         }
 
@@ -60,9 +59,7 @@ class ProveCheckoutConcurrency extends Command
             return $this->checkOutAsClient((int) $this->option('shopper'), (int) $this->option('store'));
         }
 
-        $this->createProofDatabase();
-        $this->useProofDatabase();
-        $this->callSilently('migrate:fresh', ['--force' => true]);
+        $this->startWithEmptyProofDatabase();
 
         return $this->prove((int) $this->option('clients'), (int) $this->option('stock'), (bool) $this->option('same-user'));
     }
@@ -175,8 +172,7 @@ class ProveCheckoutConcurrency extends Command
      */
     private function checkOutAsClient(int $shopperId, int $storeId): int
     {
-        $this->fakeStripe();
-        config(['app.frontend_url' => 'https://shop.test', 'services.stripe.payment_method_configuration' => 'pmc_proof']);
+        $this->fakeStripeForCheckout();
         $shopper = User::query()->findOrFail($shopperId);
         $store = Store::query()->findOrFail($storeId);
         $startCheckout = $this->laravel->make(StartCheckout::class);
@@ -184,48 +180,12 @@ class ProveCheckoutConcurrency extends Command
         DB::select('SELECT pg_advisory_lock_shared(?)', [self::StartingGateLock]);
 
         try {
-            $checkout = $startCheckout->handle($shopper, $store, [
-                'recipient_name' => 'Concurrency Proof', 'line1' => '1 Test St', 'city' => 'Cairo', 'postal_code' => '11511', 'country' => 'EG',
-            ], locale: 'en');
+            $checkout = $startCheckout->handle($shopper, $store, $this->proofShippingAddress(), locale: 'en');
             $this->line($checkout->isReused ? 'reused' : 'created');
         } catch (InsufficientStock) {
             $this->line('insufficient_stock');
         }
 
         return self::SUCCESS;
-    }
-
-    private function fakeStripe(): void
-    {
-        $this->laravel->instance(StripeGateway::class, new class extends StripeGateway
-        {
-            public function __construct() {}
-
-            public function createCheckoutSession(CheckoutSessionRequest $request): array
-            {
-                return ['id' => "cs_proof_{$request->orderId}", 'url' => "https://checkout.stripe.test/{$request->orderId}"];
-            }
-        });
-    }
-
-    private function createProofDatabase(): void
-    {
-        $name = $this->proofDatabaseName();
-
-        if (DB::table('pg_database')->where('datname', $name)->doesntExist()) {
-            DB::statement('CREATE DATABASE '.DB::getQueryGrammar()->wrap($name));
-        }
-    }
-
-    private function useProofDatabase(): void
-    {
-        $connection = config('database.default');
-        config(["database.connections.{$connection}.database" => $this->proofDatabaseName()]);
-        DB::purge($connection);
-    }
-
-    private function proofDatabaseName(): string
-    {
-        return config('database.connections.'.config('database.default').'.database').'_concurrency';
     }
 }

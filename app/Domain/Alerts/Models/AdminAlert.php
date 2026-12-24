@@ -3,6 +3,7 @@
 namespace App\Domain\Alerts\Models;
 
 use App\Domain\Alerts\Enums\AdminAlertType;
+use App\Domain\Identity\Models\User;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Stores\Models\Store;
 use Database\Factories\AdminAlertFactory;
@@ -52,5 +53,15 @@ class AdminAlert extends Model
     public function store(): BelongsTo
     {
         return $this->belongsTo(Store::class);
+    }
+
+    /**
+     * The admin who closed the alert.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function resolver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'resolved_by');
     }
 }

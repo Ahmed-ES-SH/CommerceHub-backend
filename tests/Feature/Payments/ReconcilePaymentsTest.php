@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Alerts\Enums\AdminAlertType;
 use App\Domain\Alerts\Models\AdminAlert;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\PaymentStatus;
@@ -34,6 +35,14 @@ function orderWithoutRefundRequest(array $attributes = []): Order
         'stripe_payment_intent_id' => fake()->unique()->regexify('pi_[a-z0-9]{16}'),
         ...$attributes,
     ]);
+}
+
+/**
+ * @param  array<string, mixed>  $attributes
+ */
+function alertAbout(Order $order, array $attributes = []): AdminAlert
+{
+    return AdminAlert::factory()->create(['type' => AdminAlertType::RefundFailed, 'order_id' => $order->id, ...$attributes]);
 }
 
 /**
@@ -140,6 +149,48 @@ describe('missing refund requests', function () {
         $this->artisan('payments:reconcile')->assertSuccessful();
 
         Queue::assertNotPushed(RefundOrder::class);
+    });
+
+    it('asks no more once the failed refund is resolved, even with a newer alert open', function (bool $hasNewerOpenAlert) {
+        Queue::fake([RefundOrder::class]);
+        $resolved = orderWithoutRefundRequest();
+        alertAbout($resolved, ['resolved_at' => now()]);
+
+        if ($hasNewerOpenAlert) {
+            alertAbout($resolved);
+        }
+
+        $unresolved = orderWithoutRefundRequest();
+
+        $this->artisan('payments:reconcile')->assertSuccessful();
+
+        expect(Queue::pushed(RefundOrder::class)->map(fn (RefundOrder $job): int => $job->order->id)->all())->toBe([$unresolved->id]);
+    })->with(['resolved' => [false], 'resolved, then raised again' => [true]]);
+
+    it('still asks when no failed refund was resolved', function (array $alert) {
+        Queue::fake([RefundOrder::class]);
+        alertAbout(orderWithoutRefundRequest(), $alert);
+
+        $this->artisan('payments:reconcile')->assertSuccessful();
+
+        Queue::assertPushedTimes(RefundOrder::class, 1);
+    })->with([
+        'the failed refund is open' => [[]],
+        'another kind of alert is resolved' => [fn () => ['type' => AdminAlertType::AutoRefundOrderNotPayable, 'resolved_at' => now()]],
+    ]);
+
+    it('asks nothing from a try that was already queued when the alert was resolved', function () {
+        Queue::fake([RefundOrder::class]);
+        $order = orderWithoutRefundRequest();
+        $this->artisan('payments:reconcile')->assertSuccessful();
+        alertAbout($order, ['resolved_at' => now()]);
+        $this->partialMock(StripeGateway::class, fn (MockInterface $stripe) => $stripe->shouldNotReceive('createRefund'));
+        $job = Queue::pushed(RefundOrder::class)->sole();
+
+        $job->handle(app(StripeGateway::class));
+        $job->failed();
+
+        expect(AdminAlert::query()->count())->toBe(1);
     });
 
     it('judges their age by when the refund was requested, both ends included', function (Closure $requestedAt, bool $isInWindow) {

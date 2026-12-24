@@ -287,8 +287,30 @@ sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
 | Session completed (order expired) | — | lock, `paid → refund_pending` (status stays `expired`), history (`ORDER_NOT_PAYABLE`) | refund job, alert `auto_refund_order_not_payable` |
 | Session expired / async failed | — | release stock, release coupon, `expired` with reason | — |
 | Store suspended | after the suspension's commit: one queued job per pending order (5 tries), which first expires its Stripe session | per order, as for Abandon: release, release coupon, `expired`/`STORE_SUSPENDED` | revalidate |
-| Cancel paid order (P1) | — | `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`); no email yet |
+| Cancel paid order (P1) | — | lock order and check it ([below](#cancelling-a-paid-order)), `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`), revalidate; no email yet |
 | Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`); a late failure moves `refunded` to `refund_failed` | refund email on success; alert `refund_failed` and "refund delayed" email on failure. Never a ledger entry |
+
+#### Cancelling a paid order
+
+`CancelPaidOrder` is the one action behind the customer's, the seller's and the admin's cancel
+endpoints; who may ask is checked before it. In one transaction:
+
+1. Lock the order. If its history already holds the reason of the side that asks
+   (`CUSTOMER_CANCELLED`, `VENDOR_CANCELLED` or `ADMIN_CANCELLED`), return it and change nothing.
+   Otherwise it must be `confirmed`, `paid` and `unfulfilled`, or the answer is
+   `409 ORDER_NOT_CANCELLABLE`. This check is what keeps a started delivery from being cancelled: the
+   state machine only guards a change of `fulfillment_status`.
+2. `TransitionOrder`: `cancelled` and `refund_pending`, with the side's actor and reason.
+3. `RestockOrder`: the items go back on hand, once per order.
+4. `RecordRefundDebit`: a `refund_debit` that negates exactly the order's `sale_credit`
+   (§VendorLedgerEntry).
+
+After the commit: `RefundOrder` and `RevalidateStorefront` for the store, whose sold-out items may be
+for sale again.
+
+Known limit: a refund made by hand in Stripe while the order is still `confirmed` isn't recorded on
+it. A cancellation afterwards can stay `refund_pending`, because Stripe refuses a second refund; the
+`refund_failed` alert then tells an admin.
 
 ### OrderItem (Orders)
 
@@ -300,6 +322,14 @@ Snapshots `product_name`, `variant_label`, `sku`, `unit_price_cents`, `quantity`
 `axis`, `from_value`, `to_value`, `actor_type` (`customer|vendor|admin|system|stripe`),
 `actor_id` (null for `system`/`stripe`, DB), `reason`, `payment_event_id`, `metadata`. Status-axis
 rows must be legal transitions (DB).
+
+**One save.** `TransitionOrder` writes every history row of one change, and the order's own
+timestamps, with the same time (whole seconds). The API's `save_id` groups the rows of one save: it
+is the lowest `id` among them. It is worked out from the cause, not from the time, so rows written
+before the times were equal group the same way. Two rows of one order belong to one save when their
+`actor_type`, `actor_id`, `reason` and `payment_event_id` are all equal and `reason` or
+`payment_event_id` is set. A row with neither is a save of its own (the order was placed, a delivery
+step).
 
 ### PaymentEvent (Payments)
 
@@ -316,7 +346,7 @@ of an order is `grand_total_cents − platform_fee_cents`.
 | `type` | `amount_cents` | Written by | `available_at` |
 |---|---|---|---|
 | `sale_credit` | `+` vendor share | the payment handler that confirms the order (US1), same transaction | `paid_at + vendor_funds_hold_days` |
-| `refund_debit` | `−` the order's `sale_credit` amount | `CancelPaidOrder` (US9), same transaction as the cancellation (PRD OQ-21) | the later of now and the credit's `available_at` |
+| `refund_debit` | `−` the order's `sale_credit` amount | `CancelPaidOrder` (US9) through `RecordRefundDebit`, same transaction as the cancellation (PRD OQ-21) | the later of now and the credit's `available_at` |
 | `payout_debit` | `−` payout amount | `RecordVendorPayout` (admin, US6), with its `vendor_payouts` row | now |
 
 - **DB**: sign by type (`vendor_ledger_entries_sign_check`); `sale_credit`/`refund_debit` carry an
@@ -333,6 +363,8 @@ of an order is `grand_total_cents − platform_fee_cents`.
   (`amount_cents > 0`, optional `reference` and `note`, `paid_by`, `paid_at`) and its
   `payout_debit` in one transaction. Money is not sent anywhere: the payout records a transfer made
   outside the platform.
+- A `refund_debit` is exactly the order's `sale_credit` negated, never an amount computed again. An
+  order without a credit gets no debit.
 - A late payment on an expired order never confirms it, so it gets no `sale_credit` and its
   automatic refund writes no `refund_debit`. The same holds for an amount mismatch.
 - A failed refund leaves the `refund_debit` in place: the order stays cancelled and the seller is not
@@ -345,7 +377,12 @@ required, DB), `webhook_processing_failed` (order optional). One open alert per 
 (DB partial unique); raised with `insertOrIgnore` after commit. `message` ≤ 500 chars, no secrets.
 A new alert also writes one error line to the log, with its type and ids only; a repeat of an open one
 writes nothing.
-Resolve sets `resolved_at`, `resolved_by`, `resolution_note`.
+An alert is resolved once (`ResolveAdminAlert`): it sets `resolved_at`, `resolved_by` and
+`resolution_note` on an open alert only, so of two admins at the same moment one gets
+`409 ILLEGAL_TRANSITION`. Resolving a `refund_failed` alert says the shopper has been dealt with by
+hand, so the platform asks Stripe for no further refund of that order: `ResendMissingRefunds`
+(`payments:reconcile`) skips it, and so does a `RefundOrder` job that was already waiting, even if a
+newer alert about the order is open.
 
 ### Hidden personal data for demo viewers (Demo)
 
@@ -356,11 +393,14 @@ When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of 
 |---|---|
 | Name (also a recipient's) | first letter of each word and dots, for example `O••• K•••` |
 | Email | first letter and dots, `o•••@•••` |
-| Address and phone | `city` and `country` only |
+| Address and phone | `city` and `country` only; on an order `line1`, `line2`, `state`, `postal_code` and `phone` are `null` |
+| The note of a resolved alert | `null`, whoever wrote it: its free text may name anyone |
 
-- Covers users, store owners, customers, the people in a store's status history, the people who
-  resolved alerts or recorded payouts, subscribers and the CSV export (there without the unsubscribe link). A subscriber without an account
-  counts as seeded only with an `@example.com` address.
+- Covers users, store owners, customers, the people in a store's status history and in an order's
+  history (`actor_name`), the people who resolved alerts or recorded payouts, subscribers and the CSV
+  export (there without the unsubscribe link). A subscriber without an account counts as seeded only
+  with an `@example.com` address.
+- An order's `ship_city` is its address's city, so it stays.
 - An order placed with one of the three demo logins keeps its address hidden too, because a visitor may
   have typed a real one. That includes the person who is signed in with that login, the demo customer
   too: everyone shares it, and order numbers count up, so one visitor could open another's order. Items,

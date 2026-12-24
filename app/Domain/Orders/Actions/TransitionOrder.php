@@ -14,6 +14,7 @@ use App\Domain\Orders\Models\OrderStatusChange;
 use App\Domain\Payments\Models\PaymentEvent;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
+use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Support\Facades\DB;
 
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\DB;
  * The only way an order's status axes change (FR-029, research R8). Locks the order, checks each
  * requested change against its state machine, sets the timestamps schema v5 needs, and writes one
  * `order_status_history` row per step, all in one transaction. An axis already at
- * the requested value is left alone.
+ * the requested value is left alone. Everything one save writes carries the same time.
  */
 class TransitionOrder
 {
@@ -79,8 +80,9 @@ class TransitionOrder
                 return;
             }
 
-            $this->apply($locked, $changes);
-            $this->recordHistory($locked, $changes, $transition);
+            $savedAt = now();
+            $this->apply($locked, $changes, $savedAt);
+            $this->recordHistory($locked, $changes, $transition, $savedAt);
         });
 
         return $order->refresh();
@@ -147,14 +149,14 @@ class TransitionOrder
      *
      * @throws ApiException ILLEGAL_TRANSITION
      */
-    private function apply(Order $order, array $changes): void
+    private function apply(Order $order, array $changes, CarbonInterface $savedAt): void
     {
         foreach ($changes as [$axis, , $to]) {
             $order->{$axis->value} = $to;
             $timestampColumn = self::TimestampFor["{$axis->value}:{$to->value}"] ?? null;
 
             if ($timestampColumn !== null) {
-                $order->{$timestampColumn} = now();
+                $order->{$timestampColumn} = $savedAt;
             }
         }
 
@@ -181,10 +183,11 @@ class TransitionOrder
     /**
      * @param  list<array{OrderStatusAxis, OrderStatus|PaymentStatus|FulfillmentStatus, OrderStatus|PaymentStatus|FulfillmentStatus}>  $changes
      */
-    private function recordHistory(Order $order, array $changes, OrderTransition $transition): void
+    private function recordHistory(Order $order, array $changes, OrderTransition $transition, CarbonInterface $savedAt): void
     {
         foreach ($changes as [$axis, $from, $to]) {
-            OrderStatusChange::query()->create([
+            // Forced because `created_at` is not fillable.
+            OrderStatusChange::query()->forceCreate([
                 'order_id' => $order->id,
                 'axis' => $axis,
                 'from_value' => $from->value,
@@ -194,6 +197,7 @@ class TransitionOrder
                 'reason' => $transition->reason,
                 'payment_event_id' => $transition->paymentEvent?->id,
                 'metadata' => $transition->metadata,
+                'created_at' => $savedAt,
             ]);
         }
     }
