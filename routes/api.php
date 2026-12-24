@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Admin\AlertController;
 use App\Http\Controllers\Api\Admin\CategoryController;
 use App\Http\Controllers\Api\Admin\OrderController as AdminOrderController;
+use App\Http\Controllers\Api\Admin\PayoutController as AdminPayoutController;
 use App\Http\Controllers\Api\Admin\StoreController as AdminStoreController;
 use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
@@ -155,10 +156,13 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::post('stores/{store}/reject', [StoreReviewController::class, 'reject'])->whereNumber('store')->name('stores.reject');
         Route::post('stores/{store}/suspend', [StoreReviewController::class, 'suspend'])->whereNumber('store')->name('stores.suspend');
         Route::post('stores/{store}/reactivate', [StoreReviewController::class, 'reactivate'])->whereNumber('store')->name('stores.reactivate');
+        Route::post('stores/{store}/payouts', [AdminPayoutController::class, 'store'])->whereNumber('store')->name('stores.payouts.store');
         Route::get('orders', [AdminOrderController::class, 'index'])->name('orders.index');
         Route::get('orders/{order}', [AdminOrderController::class, 'show'])->name('orders.show');
         Route::post('orders/{order}/cancel', [AdminOrderController::class, 'cancel'])->name('orders.cancel');
         Route::post('alerts/{alert}/resolve', [AlertController::class, 'resolve'])->whereNumber('alert')->name('alerts.resolve');
+        Route::get('store-balances', [AdminPayoutController::class, 'balances'])->name('store-balances.index');
+        Route::get('payouts', [AdminPayoutController::class, 'index'])->name('payouts.index');
     });
 });
 
