@@ -37,12 +37,23 @@ describe('US2 AC5 FR-010 vendor balance', function () {
     it('reports an empty balance for a store without ledger entries', function () {
         $store = Store::factory()->active()->create();
 
-        $response = $this->actingAs(User::findOrFail($store->owner_id))->getJson('/api/vendor/balance')->assertOk();
-
-        expect(array_keys($response->json('data')))->toBe(['available_cents', 'pending_cents', 'next_available_at']);
-        expect($response->json('data.available_cents'))->toBe(0);
-        expect($response->json('data.pending_cents'))->toBe(0);
-        expect($response->json('data.next_available_at'))->toBeNull();
+        $this->actingAs(User::findOrFail($store->owner_id))->getJson('/api/vendor/balance')->assertOk()
+            ->assertJsonPath('data', [
+                'available_cents' => 0,
+                'pending_cents' => 0,
+                'next_available_at' => null,
+                'totals' => [
+                    'customers_paid_cents' => 0,
+                    'orders_count' => 0,
+                    'platform_fee_cents' => 0,
+                    'paid_out_cents' => 0,
+                    'payouts_count' => 0,
+                    'balance_cents' => 0,
+                ],
+                'release_days' => [],
+                'later_cents' => 0,
+                'owed_refunds' => [],
+            ]);
     });
 
     it('splits the entries into available and pending and reports the next release', function () {
@@ -94,6 +105,7 @@ describe('US2 AC5 FR-010 vendor balance', function () {
         expect($response->json('data.available_cents'))->toBe(7000);
         expect($response->json('data.pending_cents'))->toBe(0);
         expect($response->json('data.next_available_at'))->toBeNull();
+        expect($response->json('data.release_days'))->toBe([]);
     });
 
     it('nets a refund debit of a pending credit out of the pending balance', function () {
@@ -169,6 +181,7 @@ describe('US2 AC5 FR-010 vendor balance', function () {
         expect($response->json('data'))->toHaveCount(2);
         expect(array_keys($response->json('data.0')))->toBe([
             'id', 'type', 'amount_cents', 'order', 'payout_id', 'available_at', 'created_at',
+            'order_total_cents', 'platform_fee_cents', 'reference', 'note', 'on_hold', 'taken_from',
         ]);
         expect($response->json('data.0.type'))->toBe('payout_debit');
         expect($response->json('data.0.amount_cents'))->toBe(-3000);
@@ -293,7 +306,8 @@ describe('US2 AC5 FR-010 vendor balance', function () {
 
         $vendor = User::findOrFail($store->owner_id);
 
-        $this->actingAs($vendor)->getJson('/api/vendor/ledger')->assertOk()->assertJsonCount(0, 'data');
+        $this->actingAs($vendor)->getJson('/api/vendor/ledger')->assertOk()->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.counts', ['sale_credit' => 0, 'refund_debit' => 0, 'payout_debit' => 0]);
         $this->actingAs($vendor)->getJson('/api/vendor/payouts')->assertOk()->assertJsonCount(0, 'data');
 
         $balance = $this->actingAs($vendor)->getJson('/api/vendor/balance')->assertOk();
@@ -330,28 +344,26 @@ describe('US2 AC5 FR-010 vendor balance', function () {
         $this->actingAs($user)->getJson('/api/vendor/payouts')->assertForbidden();
     });
 
-    it('serves the ledger page with a fixed number of queries', function () {
-        $store = Store::factory()->active()->create();
+    it('serves the ledger page with the same number of queries for one entry of each type and for three', function () {
+        $queriesFor = function (int $perType): int {
+            $store = Store::factory()->active()->create();
 
-        foreach (range(1, 5) as $ignored) {
-            $order = Order::factory()->create(['store_id' => $store->id]);
+            foreach (range(1, $perType) as $ignored) {
+                $order = Order::factory()->create(['store_id' => $store->id]);
+                VendorLedgerEntry::factory()->saleCredit($order)->create();
+                VendorLedgerEntry::factory()->refundDebit($order)->create();
+                VendorLedgerEntry::factory()->payoutDebit(VendorPayout::factory()->create(['store_id' => $store->id]))->create();
+            }
 
-            createVendorLedgerEntry($store, [
-                'type' => LedgerEntryType::SaleCredit,
-                'amount_cents' => 10000,
-                'order_id' => $order->id,
-                'available_at' => now()->subDay(),
-            ]);
-        }
+            $vendor = User::findOrFail($store->owner_id);
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->actingAs($vendor)->getJson('/api/vendor/ledger')->assertOk()->assertJsonCount(3 * $perType, 'data');
+            DB::disableQueryLog();
 
-        $queries = [];
-        DB::listen(function ($query) use (&$queries): void {
-            $queries[] = $query->sql;
-        });
+            return count(DB::getQueryLog());
+        };
 
-        $response = $this->actingAs(User::findOrFail($store->owner_id))->getJson('/api/vendor/ledger')->assertOk();
-
-        expect($response->json('data.0.order.number'))->toBe($order->number);
-        expect(count($queries))->toBeLessThanOrEqual(6);
+        expect($queriesFor(3))->toBe($queriesFor(1));
     });
 });
