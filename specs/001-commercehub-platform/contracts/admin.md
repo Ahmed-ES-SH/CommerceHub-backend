@@ -155,22 +155,143 @@ Payouts are records of money paid to a vendor outside the platform; nothing is s
 
 ## Orders
 
+Every store's orders. The order shapes (**The order**, **One order in full**, `OrderItem`,
+`OrderAddress`, `OrderHistoryEntry`) are in [customer.md](customer.md) §Order shapes. For the demo
+admin, details of real people are hidden (data-model.md §Hidden personal data). No answer carries a
+Stripe id.
+
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/admin/orders` | `?store_id=&status=&payment_status=&fulfillment_status=&late_paid=1&page=` | `AdminOrderSummary[]` | — | US-ORD-02 |
-| `GET /api/admin/orders/{number}` | — | `OrderDetail` + store, customer, Stripe ids, history with linked `payment_event` (`id, stripe_event_id, type, outcome`) | `404` | US-ORD-02 AC1 |
-| `POST /api/admin/orders/{number}/cancel` (P1) | — | `OrderDetail` | `409 ORDER_NOT_CANCELLABLE` | US-ORD-03 |
+| `GET /api/admin/orders` | `?store=&status=&payment_status=&fulfillment_status=&q=&sort=&page=&per_page=` (below) | `AdminOrderSummary[]`, paginated, with `meta.all_count`, `meta.filter_stores`, `meta.oldest_failed_refund` and `meta.open_refund_failed_count` | `422` | US-ORD-02 |
+| `GET /api/admin/orders/{number}` | — | `AdminOrder` | `404` | US-ORD-02 AC1 |
+| `POST /api/admin/orders/{number}/cancel` (P1) | — | `AdminOrder` | `404`, `409 ORDER_NOT_CANCELLABLE` ([customer.md](customer.md) §Cancelling a paid order) | US-ORD-03 |
+
+Every endpoint above also answers `401 UNAUTHENTICATED` to a guest, `403 FORBIDDEN` to anyone who is
+not a platform admin and `429 TOO_MANY_REQUESTS`. The demo admin reads both `GET`s; the `POST`
+answers `403 DEMO_READ_ONLY`. A suspended store's orders can be read and cancelled like any other.
+
+### Order list
+
+An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `store` | a store's web address (`slug`), at most 100 characters; one that no store has matches no order | none: every store |
+| `status` | `pending_payment`, `confirmed`, `expired`, `cancelled` | none: every value |
+| `payment_status` | `unpaid`, `paid`, `failed`, `refund_pending`, `refunded`, `refund_failed` | none: every value |
+| `fulfillment_status` | `unfulfilled`, `processing`, `shipped`, `delivered` | none: every value |
+| `q` | text, at most 100 characters once trimmed | none: no search |
+| `sort` | `oldest`, `highest`, `lowest` | none: newest first |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 50 | `20` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field. The filters and `q` all apply together.
+
+**Order.** As in the seller's list ([vendor.md](vendor.md) §Order list): without `sort`, newest first
+(`created_at`, then `id`, highest first); `oldest` the reverse; `highest` and `lowest` by
+`grand_total_cents`, then newest first.
+
+**Search.** `q` matches any part of the order number, of the customer's name or of the store's name,
+ignoring case. `%`, `_` and `\` are ordinary characters. For the demo admin a hidden customer's name
+never matches.
+
+**Answer.** `{ data: AdminOrderSummary[], links, meta }`, the usual paginator. A page past the last
+one has an empty `data`. `meta.total` is the number of orders that match. The four fields below are
+about **all orders**: the filters, `q`, `sort`, `page` and `per_page` don't change them.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.all_count` | integer | All orders of the platform |
+| `meta.filter_stores` | `{ slug: string, name: string }[]` | Every store that was ever approved (its history ever moved it to `active`), whatever its status now, for the store filter. A to Z by name in the database's collation, then by `id` |
+| `meta.oldest_failed_refund` | object \| null | The oldest (`created_at`, then `id`) open `refund_failed` alert; `null` without one |
+| `meta.open_refund_failed_count` | integer | The number of open `refund_failed` alerts |
+
+`meta.oldest_failed_refund`:
+
+| Field | Type | Content |
+|---|---|---|
+| `order_number` | string | |
+| `payment_status` | string | The order's: `refund_failed`, or `refund_pending` when the request to Stripe keeps failing. It can be `refunded` if a later request worked while the alert stayed open |
+| `customer_name` | string | |
+| `amount_cents` | integer \| null | The order's `paid_amount_cents`: what has to go back |
+| `alerted_at` | string | The alert's `created_at` |
+| `store` | `AdminOrderStore` | |
+| `first_item` | `{ product_name: string, image }` | The first line (lowest line id); `image` as on `OrderItem` |
+
+The number of queries doesn't grow with the number of orders.
+
+**`AdminOrderStore`**
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `slug`, `name` | string | |
+| `theme`, `logo`, `initials` | | As on `AdminStore` |
+
+**`AdminOrderSummary`**: the fields of **The order**, and
+
+| Field | Type | Content |
+|---|---|---|
+| `paid_at` | string \| null | As in **One order in full** |
+| `store` | `AdminOrderStore` | |
+| `customer_name` | string | |
+| `grand_total_cents` | integer | |
+| `item_count` | integer | Units ordered: the sum of the lines' `quantity` |
+| `first_item` | `{ product_name: string, image }` | As in `meta.oldest_failed_refund` |
+
+### Order details
+
+**`AdminOrder`**: the fields of **The order** and of **One order in full** (with
+`AdminOrderHistoryEntry[]` as `history`), and
+
+| Field | Type | Content |
+|---|---|---|
+| `store` | `AdminOrderStore` and `{ status, owner_name: string }` | `status` as on `AdminStore`; `owner_name` is hidden from the demo admin when the owner is a real person |
+| `customer` | `{ id: integer, name: string, email: string, is_hidden: boolean }` | As `AdminStoreDetails.owner`: `is_hidden` is `true` when `name` and `email` are hidden from this viewer |
+| `expired_at`, `cancelled_at` | string \| null | When the order expired or was cancelled |
+| `platform_fee_cents`, `fee_base_cents`, `vendor_share_cents`, `available_at`, `reversed_share_cents`, `reversed_at`, `restocked_at` | | As on `VendorOrder` ([vendor.md](vendor.md) §Order details) |
+| `paid_amount_cents` | integer \| null | What the shopper paid, read from the payment event that recorded the payment; it differs from `grand_total_cents` when the amount was wrong. `null` when nothing was ever paid |
+| `refund_failure_reason` | string \| null | Why the refund failed, `null` unless `payment_status` is `refund_failed`. Stripe's `failure_reason` (`declined`, `expired_or_canceled_card`, `lost_or_stolen_card`, `insufficient_funds`, `charge_for_pending_refund_disputed`, `merchant_request`, `unknown`), or `failed` or `canceled` when Stripe gave none. Treat any other text as unknown |
+| `alerts` | `Alert[]` (below) | Every alert of this order, open and resolved, oldest first (`created_at`, then `id`); `[]` without one |
+
+A request to Stripe that keeps failing shows as an open `refund_failed` alert while `payment_status`
+is still `refund_pending`: there is no reason and no payment event yet.
+
+**`AdminOrderHistoryEntry`**: the fields of `OrderHistoryEntry`, and
+
+| Field | Type | Content |
+|---|---|---|
+| `actor_name` | string \| null | The name of the account that made a `customer`, `vendor` or `admin` change. `null` for `system` and `stripe`, and when the account no longer exists. Real people's names are hidden from the demo admin |
+| `payment_event` | `{ type: string, amount_cents: integer \| null, occurred_at: string }` \| null | The Stripe event behind the change, `null` when none was. `type` is Stripe's (`checkout.session.completed`, `refund.failed`, …); `amount_cents` is the checkout session's `amount_total` or the refund's `amount`, `null` if the event has none; `occurred_at` is when Stripe created the event |
 
 ## Alerts
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/admin/alerts` | `?state=open\|resolved&type=&page=` (open newest first) | `Alert[]` | — | US-ALERT-01 |
+| `GET /api/admin/alerts` | `?state=open\|resolved&type=&page=` (open newest first: `created_at`, then `id`) | `Alert[]`, each also with `message`, `payment_event_id` and `context` | — | US-ALERT-01 |
 | `GET /api/admin/alerts/count` | — | `{ open: n }` (nav badge) | — | US-ALERT-01 AC4 |
-| `POST /api/admin/alerts/{id}/resolve` | `{ note? }` (≤ 1000) | `Alert` | `409` already resolved, `403 DEMO_READ_ONLY` | US-ALERT-01 AC4, AC5 |
+| `POST /api/admin/alerts/{id}/resolve` | `{ note? }` (≤ 1000) | `Alert` | `404`, `409 ILLEGAL_TRANSITION`, `422` `note`, `403 DEMO_READ_ONLY` | US-ALERT-01 AC4, AC5 |
 
-`Alert` = `{ id, type, message, order: { number } | null, store: { id, name } | null,
-payment_event_id, context, created_at, resolved_at, resolved_by, resolution_note }`.
+**`Alert`**, on the order page and as the answer of resolving. It has no message, context or event:
+a message can hold a Stripe id.
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `type` | `refund_failed` \| `auto_refund_amount_mismatch` \| `auto_refund_order_not_payable` \| `webhook_processing_failed` | |
+| `order` | `{ number: string }` \| null | |
+| `store` | `{ id: integer, name: string }` \| null | |
+| `created_at` | string | |
+| `resolved_at` | string \| null | `null` while the alert is open |
+| `resolved_by` | string \| null | The admin's name; `null` while open and when the account no longer exists. Hidden from the demo admin when the admin is a real person |
+| `resolution_note` | string \| null | Always `null` for the demo admin |
+
+**Resolving.** `note` is optional text of at most 1000 characters once trimmed; an empty one is stored
+as `null`. It sets `resolved_at`, `resolved_by` and `resolution_note` and changes no order. An alert
+is resolved once: any later request, the same admin's too, answers `409 ILLEGAL_TRANSITION` and keeps
+the first one's data. Resolving a `refund_failed` alert also says the shopper has been dealt with:
+the platform sends Stripe no further refund request for that order (data-model.md §AdminAlert). An
+unknown `{id}` is `404 NOT_FOUND`; the demo admin gets `403 DEMO_READ_ONLY`.
 
 ## Users and stats
 

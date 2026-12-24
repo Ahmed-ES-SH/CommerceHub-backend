@@ -287,15 +287,102 @@ reserved_after, actor_type, actor_id, note, created_at }`; `order_id`, `actor_id
 
 ## Orders
 
+The store's own orders. Another store's order number answers `404 NOT_FOUND`. The order shapes (**The
+order**, **One order in full**, `OrderItem`, `OrderAddress`, `OrderHistoryEntry`) are in
+[customer.md](customer.md) §Order shapes. For the demo vendor, details of real customers are hidden
+(data-model.md §Hidden personal data). The customer's email is never sent to a seller.
+
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/vendor/orders` | `?status=&payment_status=&fulfillment_status=&page=` | `VendorOrderSummary[]` (customer name, totals, three statuses) | — | US-ORD-01 AC1 |
-| `GET /api/vendor/orders/{number}` | — | `OrderDetail` + customer name/email + `platform_fee_cents` | `404` other store | US-ORD-01 |
-| `POST /api/vendor/orders/{number}/fulfillment` | `{ to: processing \| shipped \| delivered }` | `OrderDetail` | `409 ILLEGAL_TRANSITION` (not confirmed / not forward) | US-ORD-01 AC2 |
-| `POST /api/vendor/orders/{number}/cancel` (P1) | — | `OrderDetail` | `409 ORDER_NOT_CANCELLABLE`, `403 STORE_NOT_WRITABLE` (suspended) | US-ORD-03 |
+| `GET /api/vendor/orders` | `?status=&payment_status=&fulfillment_status=&q=&sort=&page=&per_page=` (below) | `VendorOrderSummary[]`, paginated, with `meta.counts`, `meta.confirmed_by_delivery` and `meta.next_to_prepare` | `422` | US-ORD-01 AC1 |
+| `GET /api/vendor/orders/{number}` | — | `VendorOrder` | `404` | US-ORD-01 |
+| `POST /api/vendor/orders/{number}/fulfillment` | `{ to: processing \| shipped \| delivered }` | `VendorOrder` | `404`, `409 ILLEGAL_TRANSITION`, `422` `to` | US-ORD-01 AC2 |
+| `POST /api/vendor/orders/{number}/cancel` (P1) | — | `VendorOrder` | `404`, `409 ORDER_NOT_CANCELLABLE`, `403 STORE_NOT_WRITABLE` | US-ORD-03 |
 
-Fulfillment remains allowed when the store is suspended. Cancelling does not: the customer or an admin
-can still do it (US-STORE-04 AC3).
+Every endpoint above also answers `401 UNAUTHENTICATED` without a valid token, `403 FORBIDDEN` to a
+user without a store and `429 TOO_MANY_REQUESTS`. A seller whose store can't sell reads orders like
+any other.
+
+### Order list
+
+An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `status` | `pending_payment`, `confirmed`, `expired`, `cancelled` | none: every value |
+| `payment_status` | `unpaid`, `paid`, `failed`, `refund_pending`, `refunded`, `refund_failed` | none: every value |
+| `fulfillment_status` | `unfulfilled`, `processing`, `shipped`, `delivered` | none: every value |
+| `q` | text, at most 100 characters once trimmed | none: no search |
+| `sort` | `oldest`, `highest`, `lowest` | none: newest first |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 50 | `10` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field. The filters and `q` all apply together.
+
+**Order.** Without `sort`, newest first (`created_at`, then `id`, highest first). `oldest` is the
+reverse (lowest first). `highest` and `lowest` are by `grand_total_cents`, and orders with the same
+total are listed newest first (`created_at`, then `id`), so pages are stable.
+
+**Search.** `q` matches any part of the order number or of the customer's name, ignoring case. `%`,
+`_` and `\` are ordinary characters. For the demo vendor a hidden customer's name never matches.
+
+**Answer.** `{ data: VendorOrderSummary[], links, meta }`, the usual paginator. A page past the last
+one has an empty `data`. `meta.total` is the number of orders that match. The three fields below are
+about **all of the store's orders**: the filters, `q`, `sort`, `page` and `per_page` don't change them.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.counts` | `{ all, pending_payment, confirmed, expired, cancelled }` (integers) | Orders by `status`, and `all` their sum. `all: 0` means the store has never had an order |
+| `meta.confirmed_by_delivery` | `{ unfulfilled, processing, shipped, delivered }` (integers) | The `confirmed` orders by `fulfillment_status` |
+| `meta.next_to_prepare` | `VendorOrderSummary` \| null | The oldest (`created_at`, then `id`) order that is `confirmed`, `paid` and `unfulfilled`; `null` without one |
+
+The number of queries doesn't grow with the number of orders.
+
+**`VendorOrderSummary`**: the fields of **The order**, and
+
+| Field | Type | Content |
+|---|---|---|
+| `customer_name` | string | |
+| `ship_city` | string | `shipping_address.city`, never hidden |
+| `grand_total_cents` | integer | |
+| `item_count` | integer | Units ordered: the sum of the lines' `quantity` |
+| `first_item` | `{ product_name: string, image }` | The first line (lowest line id); `image` as on `OrderItem` |
+
+### Order details
+
+**`VendorOrder`**: the fields of **The order** and of **One order in full**, and
+
+| Field | Type | Content |
+|---|---|---|
+| `customer_name` | string | |
+| `platform_fee_cents` | integer | The platform's fee, fixed at checkout. The platform keeps it only for an order that stays `confirmed` |
+| `fee_base_cents` | integer | What the fee was taken from: `subtotal_cents − discount_cents` |
+| `vendor_share_cents` | integer | `grand_total_cents − platform_fee_cents`: what the order earns or would earn the store. Sent for every order, so the three statuses say whether it is earned |
+| `available_at` | string \| null | The `available_at` of the order's `sale_credit` ledger entry, which may be past; `null` when nothing was credited |
+| `reversed_share_cents` | integer \| null | What was taken back, as a positive number: the order's `refund_debit` ledger entry; `null` without one. A cancelled order whose payment was refused (`AMOUNT_MISMATCH`) was never credited, so it has none |
+| `reversed_at` | string \| null | When it was taken back (the entry's `created_at`) |
+| `restocked_at` | string \| null | When the items went back into stock (the order's first `restock` stock movement) |
+| `newer_number`, `older_number` | string \| null | The store's order placed just after and just before this one (`created_at`, then `id`), whatever their status; `null` at either end |
+
+`OrderHistoryEntry` is sent as it is: a seller learns the kind of actor, never a person's name. A
+`customer` entry is the customer in `customer_name`.
+
+### Moving delivery on
+
+`to` is required: `processing`, `shipped` or `delivered`. Anything else is `422 VALIDATION_FAILED` on
+`to`. The order must be `confirmed` and `to` the next step after its `fulfillment_status`
+(`unfulfilled` → `processing` → `shipped` → `delivered`). Sending the step the order is already at
+answers `200` and changes nothing. An order that isn't `confirmed`, a skipped step and a step back
+answer `409 ILLEGAL_TRANSITION`. Reaching `shipped` and `delivered` sets `shipped_at` and
+`delivered_at`; no email is sent yet.
+
+A suspended store still moves delivery on (FR-ST-4). The demo seller can.
+
+### Cancelling
+
+The rules, the repeat and every error are in [customer.md](customer.md) §Cancelling a paid order. A
+suspended store can't cancel (`403 STORE_NOT_WRITABLE`): the customer or an admin still can
+(US-STORE-04 AC3). The demo seller can.
 
 ## Coupons (P1)
 

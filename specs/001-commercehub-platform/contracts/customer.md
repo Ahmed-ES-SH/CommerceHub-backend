@@ -46,9 +46,9 @@ Only this endpoint reads `merge_id`; the guest preview ignores it.
 | `POST /api/checkout/{storeSlug}` | `{ shipping_address: { recipient_name, line1, line2?, city, state?, postal_code, country (ISO-2), phone? }, coupon_code? }` | `201` (new) or `200` (reused) `{ data: { order_id, number, checkout_url, reserved_until, reused: bool } }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 INSUFFICIENT_STOCK` (`details.variant_ids`), `422 COUPON_*`, `409 ORDER_ALREADY_PAID` (`details.order_number`), `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-01, US-CHK-02, FR-CO-1..3 |
 | `GET /api/orders/{number}/status` | — | `{ number, status, payment_status, fulfillment_status }` (return page polls this; never confirms anything) | `404` (other user's order) | US-CHK-03 AC1 |
 | `POST /api/orders/{number}/abandon` | — | `200 OrderDetail` (`expired`) | `404` (other user's order), `409 ORDER_ALREADY_PAID` (`details.order_number`), `409 ILLEGAL_TRANSITION`, `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-04 AC2 |
-| `GET /api/orders` (P1) | `?page=` | `OrderSummary[]` newest first across stores | — | US-ORD-04 |
+| `GET /api/orders` (P1) | `?group=&q=&page=&per_page=` (below) | `OrderSummary[]` across stores, paginated, with `meta.counts`, `meta.orders_count` and `meta.stores_count` | `422` | US-ORD-04 |
 | `GET /api/orders/{number}` | — | `OrderDetail` | `404` | US-ORD-04 |
-| `POST /api/orders/{number}/cancel` (P1) | — | `200 OrderDetail` (`cancelled` / `refund_pending`) | `409 ORDER_NOT_CANCELLABLE` | US-ORD-03 |
+| `POST /api/orders/{number}/cancel` (P1) | — | `200 OrderDetail` (`cancelled` / `refund_pending`) | `404`, `409 ORDER_NOT_CANCELLABLE`, `429` ([Cancelling a paid order](#cancelling-a-paid-order)) | US-ORD-03 |
 
 The quote's `items` are cart lines as in [public.md](public.md) §Cart preview, with `product_slug` and
 `compare_at_price_cents`; its `store` is `{ id, slug, name, can_sell }`, without `theme`. Its totals
@@ -84,22 +84,172 @@ Abandoning an order closes its payment page first, then ends the order and frees
 - `ILLEGAL_TRANSITION`: the order was cancelled.
 - `PAYMENT_PROVIDER_UNAVAILABLE`: Stripe didn't answer. The order still waits for payment.
 
-`OrderSummary` = `{ number, store: { slug, name }, created_at, grand_total_cents, status,
-payment_status, fulfillment_status }`. `OrderDetail` adds:
+### Order shapes
 
-| Field | Content |
-|---|---|
-| `store` | Also `id` and `theme`: `{ id, slug, name, theme }` |
-| `subtotal_cents`, `discount_cents`, `shipping_cents`, `tax_cents` | With `grand_total_cents`, all the totals |
-| `coupon_code` | The code, or `null` |
-| `items[]` | `{ variant_id, product_name, product_slug, variant_label, sku, unit_price_cents, quantity, line_total_cents, image }`. Names, SKU and prices are copies made at checkout. `product_slug` and `image` (`{ urls }`, or `null` without a photo) are the product's current ones |
-| `shipping_address` | `{ recipient_name, line1, line2, city, state, postal_code, country, phone }`; a part that was not given is `null` |
-| `history[]` | `{ axis, from, to, actor_type, reason, at }`, oldest first |
-| `reserved_until` | When the time to pay ends, or `null` |
-| `checkout_url` | The payment page while the order can still be paid: `pending_payment`, with a page, and `reserved_until` in the future. Otherwise `null` |
+The shopper's answers here, the seller's ([vendor.md](vendor.md) §Orders) and the admin's
+([admin.md](admin.md) §Orders) are built from these shapes. Ids and money are integers, times
+ISO-8601 UTC strings. Every field named is always sent; `null` is written where it can be.
 
-For the demo logins, `recipient_name` is hidden (`O••• K•••`), and of the rest of the address only
-`city` and `country` are sent; the other parts are `null` (data-model.md §Hidden personal data).
+**The order** (every order answer, rows of a list too):
+
+| Field | Type | Content |
+|---|---|---|
+| `number` | string | `CH-000123` |
+| `created_at` | string | When the order was placed |
+| `status` | `pending_payment` \| `confirmed` \| `expired` \| `cancelled` | |
+| `payment_status` | `unpaid` \| `paid` \| `failed` \| `refund_pending` \| `refunded` \| `refund_failed` | |
+| `fulfillment_status` | `unfulfilled` \| `processing` \| `shipped` \| `delivered` | |
+
+**One order in full.** `OrderDetail`, `VendorOrder` and `AdminOrder` also send:
+
+| Field | Type | Content |
+|---|---|---|
+| `subtotal_cents`, `discount_cents`, `shipping_cents`, `tax_cents`, `grand_total_cents` | integer | The totals, as computed at checkout |
+| `coupon_code` | string \| null | |
+| `paid_at` | string \| null | When the payment was recorded, also a late one or one of a wrong amount; `null` if nothing was ever paid |
+| `refunded_at` | string \| null | When Stripe reported the refund as done, `null` before that. A refund the bank returns later (`refund_failed`) keeps it, so show it only while `payment_status` is `refunded` |
+| `shipped_at`, `delivered_at` | string \| null | When delivery reached that step |
+| `items` | `OrderItem[]` | At least one, in the order of the lines (line id, lowest first) |
+| `shipping_address` | `OrderAddress` | |
+| `history` | `OrderHistoryEntry[]` | Oldest first, by `id` |
+
+**`OrderItem`**
+
+| Field | Type | Content |
+|---|---|---|
+| `product_id` | integer | The same for two variants of one product |
+| `variant_id` | integer | Unique within an order |
+| `product_name`, `variant_label`, `sku` | string | Copies made at checkout. `variant_label` is `""` for a product without options |
+| `unit_price_cents`, `quantity`, `line_total_cents` | integer | Copies made at checkout; `quantity` is 1 to 10 |
+| `product_slug` | string | The product's current one |
+| `image` | `{ urls: { "400": string, "800": string, "1600": string }, alt_text: string \| null }` \| null | The product's current first photo (lowest `sort_order`, then `id`); `null` without one |
+
+**`OrderAddress`.** Which parts are hidden, and from whom: data-model.md §Hidden personal data.
+
+| Field | Type | Content |
+|---|---|---|
+| `recipient_name` | string | |
+| `city` | string | |
+| `country` | string | ISO-2 |
+| `line1`, `postal_code` | string \| null | `null` only when hidden |
+| `line2`, `state`, `phone` | string \| null | `null` when not given or hidden |
+
+**`OrderHistoryEntry`**: one change of one status. It names the kind of actor, never the person;
+the admin's entries also carry the person ([admin.md](admin.md) §Orders).
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `save_id` | integer | The same for the entries that one change wrote: the lowest `id` among them (data-model.md §OrderStatusChange) |
+| `axis` | `status` \| `payment_status` \| `fulfillment_status` | Which status changed |
+| `from` | string \| null | A value of that status; `null` when the order was placed |
+| `to` | string | A value of that status |
+| `actor_type` | `customer` \| `vendor` \| `admin` \| `system` \| `stripe` | |
+| `reason` | string \| null | `SESSION_EXPIRED`, `ASYNC_PAYMENT_FAILED`, `CUSTOMER_ABANDONED`, `STORE_SUSPENDED`, `CUSTOMER_CANCELLED`, `VENDOR_CANCELLED`, `ADMIN_CANCELLED`, `AMOUNT_MISMATCH` or `ORDER_NOT_PAYABLE` |
+| `at` | string | |
+
+### The shopper's answers
+
+**`OrderStore`**
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `slug`, `name` | string | |
+| `theme` | object | As on `StoreCard` ([public.md](public.md)); `{}` without one |
+| `logo` | `{ urls: { "128": string, "512": string } }` \| null | As on `StoreCard`; `null` without a logo |
+| `is_available` | boolean | Whether the store can sell now: `Store::canSell()`, `true` only for an active store. The shopper is never told why it is `false`: no status and no reason is sent |
+
+**`OrderSummary`**, one row of the list: the fields of **The order**, and
+
+| Field | Type | Content |
+|---|---|---|
+| `store` | `OrderStore` | |
+| `grand_total_cents` | integer | |
+| `items` | `OrderItem[]` | All of them, in the order of the lines |
+| `reserved_until` | string \| null | As on `OrderDetail` |
+| `checkout_url` | string \| null | As on `OrderDetail` |
+
+**`OrderDetail`** (also the answer of abandoning and cancelling): the fields of **The order** and of
+**One order in full**, and
+
+| Field | Type | Content |
+|---|---|---|
+| `store` | `OrderStore` | |
+| `reserved_until` | string \| null | When the time to pay ends or ended. It stays after the order is paid or over, so show it only while `status` is `pending_payment` |
+| `checkout_url` | string \| null | The order's own payment page while it can still be paid: `pending_payment`, with a page, and `reserved_until` in the future. Otherwise `null` |
 
 Order lookups use the order `number` and are scoped to the authenticated user; another user's
-number returns `404`.
+number returns `404 NOT_FOUND`. Neither answer carries the platform's fee, the seller's share, a
+person's name from the history or a Stripe id. For the demo logins the address is partly hidden
+(data-model.md §Hidden personal data).
+
+### Order list
+
+The signed-in user's own orders, whatever their status. An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `group` | `waiting`, `on_the_way`, `delivered`, `closed` | none: every order |
+| `q` | text, at most 100 characters once trimmed | none: no search |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 50 | `20` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field.
+
+**Groups.** Every order is in exactly one.
+
+| `group` | Orders |
+|---|---|
+| `waiting` | `status` `pending_payment` |
+| `on_the_way` | `confirmed`, and not yet `delivered` |
+| `delivered` | `confirmed` and `delivered` |
+| `closed` | `expired` or `cancelled`, whatever their payment |
+
+**Order.** Newest first: `created_at`, then `id`, highest first.
+
+**Search.** `q` matches any part of the order number, of the store's name or of a product name saved
+with the order, ignoring case. `%`, `_` and `\` are ordinary characters.
+
+**Answer.** `{ data: OrderSummary[], links, meta }`, the usual paginator. A page past the last one
+has an empty `data`. It also has:
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.counts` | `{ all, waiting, on_the_way, delivered, closed }` (integers) | The orders that match `q`, by group, and `all` their sum. `group`, `page` and `per_page` don't change them |
+| `meta.orders_count` | integer | All of the user's orders, whatever `q` and `group` |
+| `meta.stores_count` | integer | The different stores among them |
+
+The number of queries doesn't grow with the number of orders.
+
+### Cancelling a paid order
+
+The same for the three who can ask (US-ORD-03); each route records its own reason.
+
+| Route | Reason | Answer |
+|---|---|---|
+| `POST /api/orders/{number}/cancel` | `CUSTOMER_CANCELLED` | `200 OrderDetail` |
+| `POST /api/vendor/orders/{number}/cancel` | `VENDOR_CANCELLED` | `200 VendorOrder` |
+| `POST /api/admin/orders/{number}/cancel` | `ADMIN_CANCELLED` | `200 AdminOrder` |
+
+No body is read. Only an order that is `confirmed`, `paid` and `unfulfilled` can be cancelled. In one
+transaction it becomes `cancelled` and `refund_pending`, its items go back into stock once and the
+store's share is taken back (data-model.md §Cancelling a paid order). After the commit the full
+refund is queued and the store's public pages are refreshed. The coupon stays used, and no email is
+sent yet. The answer is the order as it is then, so it still says `refund_pending`.
+
+**Asking twice.** An order already cancelled with the reason of the route that asks answers `200`
+with the order as it is now, and nothing changes; two admins count as the same side. In every other
+case that isn't allowed the answer is `409 ORDER_NOT_CANCELLABLE`: another side cancelled it, it was
+cancelled for a wrong amount, it isn't paid (abandon it instead), it expired, or delivery has
+started.
+
+A refused request changes nothing. Besides `409`:
+
+| Error | When |
+|---|---|
+| `401 UNAUTHENTICATED`, `429 TOO_MANY_REQUESTS` | No valid token; the default limit |
+| `404 NOT_FOUND` | No such order: an unknown number, another shopper's (shopper's route) or another store's (seller's route) |
+| `403 FORBIDDEN` | The seller's route by a user without a store; the admin's route by anyone who isn't a platform admin |
+| `403 STORE_NOT_WRITABLE` | The seller of a suspended store. Checked before the order, so also on a repeat. The customer and the admin can still cancel |
+| `403 DEMO_READ_ONLY` | The demo admin, before the order is looked up. The demo customer and the demo seller can cancel |
