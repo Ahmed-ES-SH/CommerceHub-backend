@@ -2,7 +2,8 @@
 
 namespace App\Http\Controllers\Api\Vendor;
 
-use App\Domain\Ledger\Queries\StoreBalance;
+use App\Domain\Ledger\Queries\ListVendorLedger;
+use App\Domain\Ledger\Queries\LoadVendorBalance;
 use App\Domain\Stores\Models\Store;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Vendor\LedgerIndexRequest;
@@ -19,22 +20,20 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 #[Group('Vendor', weight: 3)]
 class BalanceController extends Controller
 {
-    public function balance(Store $store, StoreBalance $storeBalance): VendorBalanceResource
+    public function balance(Store $store, LoadVendorBalance $loadVendorBalance): VendorBalanceResource
     {
-        return new VendorBalanceResource($storeBalance->handle($store));
+        return new VendorBalanceResource($loadVendorBalance->handle($store));
     }
 
-    public function ledger(LedgerIndexRequest $request, Store $store): AnonymousResourceCollection
+    public function ledger(LedgerIndexRequest $request, Store $store, ListVendorLedger $listVendorLedger): AnonymousResourceCollection
     {
-        $entries = $store->ledgerEntries()
-            ->with('order:id,store_id,number')
-            ->when($request->validated('type'), fn ($query, string $type) => $query->where('type', $type))
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
+        $filters = $request->filters();
+        $entries = $listVendorLedger->entries($store, $filters['type'], $filters['sort'])
             ->paginate($request->perPage())
             ->withQueryString();
 
-        return VendorLedgerEntryResource::collection($entries);
+        return VendorLedgerEntryResource::collection($entries)
+            ->additional(['meta' => ['counts' => $listVendorLedger->counts($store)]]);
     }
 
     public function payouts(PayoutIndexRequest $request, Store $store): AnonymousResourceCollection

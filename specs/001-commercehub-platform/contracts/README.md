@@ -75,6 +75,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 409 | `PRODUCT_IN_ORDERS` | A product with an order, in any status, cannot be deleted; archive it instead |
 | 409 | `STOCK_CHANGED` | A product's stock change no longer matches the stock; `details.variants` holds the current numbers and nothing changed |
 | 409 | `PRODUCT_BUSY` | A product's option names can't be renamed while another change holds one of its variants; nothing changed, so try again in a moment |
+| 409 | `PAYOUTS_CHANGED` | A payout was sent with a total paid out that is no longer the store's (`paid_out_cents_seen`); nothing was saved. `details` holds `available_cents`, `pending_cents`, `paid_out_cents` and `newest_payout` ([admin.md](admin.md) §Recording a payout) |
 | 422 | `VALIDATION_FAILED` | Form Request failure |
 | 422 | `CODE_INVALID` | Wrong email code, tries left |
 | 422 | `CODE_EXPIRED` | The email code can no longer be used; ask for a new one |
@@ -83,7 +84,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 422 | `COUPON_INVALID` | Coupon unknown, inactive, outside window, below minimum, limit reached |
 | 422 | `COUPON_ALREADY_USED` | Same customer already holds this coupon |
 | 422 | `STORE_ALREADY_EXISTS` | User already owns a store |
-| 422 | `INSUFFICIENT_BALANCE` | Payout larger than the store's available balance |
+| 422 | `INSUFFICIENT_BALANCE` | Payout larger than the store's available balance; nothing was saved. `details` holds `available_cents`, `pending_cents` and `paid_out_cents` as they are now |
 | 429 | `TOO_MANY_REQUESTS` | Throttle hit, or a checkout to try again in a moment (`Retry-After: 5`): the same one is still being prepared, or its order ended while the payment page was being opened |
 | 429 | `RESUBMIT_LIMIT_REACHED` | More than 3 resubmissions in 24 h (`Retry-After`: seconds until the next one works) |
 | 502 | `PAYMENT_PROVIDER_UNAVAILABLE` | Stripe call failed at checkout; reservation released |

@@ -127,12 +127,114 @@ Every field of `AdminStore`, and:
 
 Payouts are records of money paid to a vendor outside the platform; nothing is sent through Stripe
 (FR-010, research R21). A suspended store can be paid out. The vendor can read `reference` and `note`.
+A payout can't be changed or deleted. For the demo admin, `reference`, `note` and the names of real
+people are hidden (data-model.md §Hidden personal data).
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/admin/stores/{id}/balance` | — | `{ available_cents, pending_cents, next_available_at }` | `404` | FR-010 |
-| `POST /api/admin/stores/{id}/payouts` | `{ amount_cents (> 0), reference? (≤ 100), note? (≤ 2000) }` | `201 Payout` (and its `payout_debit` entry) | `422 INSUFFICIENT_BALANCE`, `422`, `404`, `403 DEMO_READ_ONLY` | FR-010 |
-| `GET /api/admin/payouts` | `?store_id=&page=` | `AdminPayout[]` newest first (`Payout` + `store: { id, name }`, `paid_by: { id, name }`) | — | FR-010 |
+| `GET /api/admin/store-balances` | — | `AdminStoreBalance[]`, not paginated, with `meta.totals` | — | FR-010 |
+| `POST /api/admin/stores/{id}/payouts` | `{ amount_cents, paid_out_cents_seen, reference?, note? }` (below) | `201 AdminPayout` (and its `payout_debit` entry) | `404`, `422`, `409 PAYOUTS_CHANGED`, `422 INSUFFICIENT_BALANCE`, `403 DEMO_READ_ONLY` | FR-010, US-STORE-07 |
+| `GET /api/admin/payouts` | `?store=&page=&per_page=` (below) | `AdminPayout[]`, paginated, with `meta.filter_store` | `422` | FR-010 |
+
+Every endpoint above also answers `401 UNAUTHENTICATED` to a guest, `403 FORBIDDEN` to anyone who is
+not a platform admin and `429 TOO_MANY_REQUESTS`. The demo admin reads both `GET`s; the `POST`
+answers `403 DEMO_READ_ONLY`.
+
+One store's balance has no endpoint of its own: it is `balance` on `AdminStoreDetails`.
+
+### Store balances
+
+`GET /api/admin/store-balances` takes no parameters and answers
+`{ data: AdminStoreBalance[], meta: { totals } }`, without `links`. It lists every store with at least
+one ledger entry, whatever its status: highest `available_cents` first, then by name in the
+database's collation, then by `id`, lowest first. Without such a store, `data` is `[]` and every
+total `0`. The number of queries doesn't grow with the number of stores.
+
+**`AdminStoreBalance`**
+
+| Field | Type | Content |
+|---|---|---|
+| `store` | `AdminOrderStore` (§Order list) and `{ status }` | `status` as on `AdminStore` |
+| `owner_name` | string | Hidden from the demo admin when the owner is a real person |
+| `available_cents` | integer | The sum of the store's ledger entries whose `available_at` is now or past. May be negative |
+| `pending_cents` | integer | The sum of the entries still on hold |
+| `paid_out_cents` | integer | The sum of the store's payouts; `0` without one. Send it back as `paid_out_cents_seen` when recording a payout |
+| `last_payout_at` | string \| null | The `paid_at` of the store's newest payout; `null` without one |
+
+`meta.totals`, added up from the same rows:
+
+| Field | Type | Content |
+|---|---|---|
+| `ready_to_pay_out_cents` | integer | The sum of the `available_cents` above zero only: one store's debt is never taken from another store's money |
+| `payable_store_count` | integer | The number of stores with `available_cents` above zero |
+| `pending_cents` | integer | The sum of `pending_cents` over all rows |
+| `paid_out_cents` | integer | The sum of `paid_out_cents` over all rows |
+
+### Payout list
+
+`GET /api/admin/payouts`. An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `store` | a store's web address (`slug`), at most 100 characters; one that no store has matches no payout | none: every store |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 50 | `20` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field.
+
+**Order.** Newest first (`paid_at`, then `id`, highest first).
+
+**Answer.** `{ data: AdminPayout[], links, meta }`, the usual paginator. A page past the last one has
+an empty `data`. `meta.total` is the number of payouts that match.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.filter_store` | `AdminOrderStore` \| null | The store that `store` names, also when it has no payouts; `null` without a filter and when no store has that address |
+
+The number of queries doesn't grow with the number of payouts.
+
+### `AdminPayout`
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `amount_cents` | integer | Above zero |
+| `reference` | string \| null | `null` when none was written, and when hidden |
+| `note` | string \| null | The note for the store; `null` when none was written, and when hidden |
+| `is_hidden` | boolean | `true` when `reference` and `note` are hidden from this viewer: always for the demo admin, whether or not something was written; otherwise `false` |
+| `paid_at` | string | When the payout was recorded |
+| `store` | `AdminOrderStore` (§Order list) | |
+| `paid_by` | string \| null | The name of the admin who recorded it; `null` when the account no longer exists. A real person's name is hidden from the demo admin |
+
+### Recording a payout
+
+| Body field | Type | Rules |
+|---|---|---|
+| `amount_cents` | integer | Required, above 0 |
+| `paid_out_cents_seen` | integer | Required, ≥ 0: the store's `paid_out_cents` that the admin saw |
+| `reference` | string \| null | Optional, at most 100 characters once trimmed; an empty one is stored as `null` |
+| `note` | string \| null | Optional, at most 2000 characters once trimmed; an empty one is stored as `null` |
+
+An unknown `{id}` is `404 NOT_FOUND`; a value that breaks a rule above is `422 VALIDATION_FAILED` on
+that field. Then, in one transaction that first locks the store's row, in this order:
+
+1. `409 PAYOUTS_CHANGED`: the store's total paid out differs from `paid_out_cents_seen`.
+2. `422 INSUFFICIENT_BALANCE`: `amount_cents` is above the store's available balance.
+3. Otherwise the `vendor_payouts` row and its `payout_debit` are written, and the answer is
+   `201` with the `AdminPayout`.
+
+A payout can't be changed or deleted, so a retry after a lost answer, a second tab or a second admin
+must not record it twice. Every saved payout changes the total paid out, so a request that carries the
+old total is refused: sending the same request again is safe.
+
+Both refusals save nothing and carry `details`, the store's numbers as they are now:
+
+| Field | Type | Content |
+|---|---|---|
+| `details.available_cents` | integer | May be negative |
+| `details.pending_cents` | integer | |
+| `details.paid_out_cents` | integer | The sum of the store's payouts |
+| `details.newest_payout` | `{ amount_cents: integer, reference: string \| null, paid_at: string }` \| null | `PAYOUTS_CHANGED` only: the store's newest payout (`paid_at`, then `id`); `null` when the store has none |
 
 ## Categories
 
