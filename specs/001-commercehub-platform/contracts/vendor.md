@@ -479,12 +479,395 @@ suspended store can't cancel (`403 STORE_NOT_WRITABLE`): the customer or an admi
 
 ## Coupons (P1)
 
+The store's own coupons. A coupon id that is unknown or another store's answers `404 NOT_FOUND`.
+Money is integer cents, a percentage is in basis points (`1000` is 10%) and times are ISO-8601 UTC.
+How a coupon works for the shopper is in [customer.md](customer.md) §Coupons at checkout.
+
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/vendor/coupons` | `?page=` | `Coupon[]` with `used_count` | — | US-CPN-01 |
-| `POST /api/vendor/coupons` | `{ code, type, amount_cents? \| percent_bps?, min_subtotal_cents?, starts_at?, expires_at?, usage_limit?, is_active }` | `201 Coupon` (code upper-cased) | `422` duplicate code, invalid type/value/window. Times are UTC; the page sends the end of the last day in the vendor's time zone | US-CPN-01 |
-| `PATCH /api/vendor/coupons/{id}` | same fields except `code`, `type` | `Coupon` | `422`, `404` | US-CPN-01 |
-| `DELETE /api/vendor/coupons/{id}` | — | `204` if never used, else deactivates | `404` | US-CPN-01 |
+| `GET /api/vendor/coupons` | `?status=&q=&sort=&page=&per_page=` (below) | `Coupon[]`, paginated, with `meta.counts`, `meta.total_all`, `meta.now`, `meta.newest_active`, `meta.last_use` and `meta.preview` | `422` | US-CPN-01 |
+| `POST /api/vendor/coupons` | `{ code, type, amount_cents?, percent_bps?, min_subtotal_cents?, starts_at?, expires_at?, usage_limit?, is_active, store_id? }` | `201 Coupon` | `422`, `403 STORE_NOT_WRITABLE`, `409 STORE_CHANGED`, `409 COUPON_CODE_TAKEN` | US-CPN-01 |
+| `GET /api/vendor/coupons/{id}` | — | `Coupon` with `last_used_at` | `404` | US-CPN-01 |
+| `PATCH /api/vendor/coupons/{id}` | `{ amount_cents?, percent_bps?, min_subtotal_cents?, starts_at?, expires_at?, usage_limit?, is_active?, store_id? }` | `Coupon` | `422`, `404`, `403 STORE_NOT_WRITABLE`, `409 STORE_CHANGED`, `422 COUPON_LIMIT_TOO_LOW` | US-CPN-01 |
+| `DELETE /api/vendor/coupons/{id}` | `{ store_id? }` | `204`, or `200 Coupon` when it was turned off instead | `404`, `403 STORE_NOT_WRITABLE`, `409 STORE_CHANGED` | US-CPN-01 |
+| `GET /api/vendor/coupons/example` | `?type=&amount_cents=&percent_bps=&min_subtotal_cents=&coupon_id=` (below) | `CouponExample` | `422`, `404` | US-CPN-01 |
+
+Every endpoint above also answers `401 UNAUTHENTICATED` without a valid token, `403 FORBIDDEN` to a
+user without a store and `429 TOO_MANY_REQUESTS`.
+
+**Store status.** A pending or rejected store does everything here. A suspended store reads the list,
+one coupon and the example, and every change answers `403 STORE_NOT_WRITABLE`. The demo seller changes
+the demo store's coupons.
+
+**The store a change is meant for.** `POST`, `PATCH` and `DELETE` take an optional `store_id`, the `id`
+of the store the page shows. It works as on the product writes (§Catalog): an id that isn't the
+seller's own store's answers `409 STORE_CHANGED` and changes nothing, a value that isn't an integer
+answers `422` on `store_id`, and it is checked after sign-in, ownership and suspension, before the
+coupon is looked up and the other fields are checked.
+
+### The coupon
+
+**`Coupon`**. Every field is always sent.
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `code` | string | 3 to 40 of `A`–`Z`, `0`–`9`, `-` and `_`; unique in the store |
+| `type` | `fixed` \| `percentage` | |
+| `amount_cents` | integer \| null | The amount off of a `fixed` coupon; `null` for `percentage` |
+| `percent_bps` | integer \| null | The percentage off of a `percentage` coupon; `null` for `fixed` |
+| `min_subtotal_cents` | integer \| null | The subtotal before the discount that a cart needs; `null` without a minimum |
+| `starts_at`, `expires_at` | string \| null | The first and the last second the coupon works; `null` without that end |
+| `usage_limit` | integer \| null | How many orders may hold the coupon; `null` without a limit |
+| `used_count` | integer | The orders that hold it: waiting for payment, confirmed and cancelled. An expired order gave its use back |
+| `is_active` | boolean | The seller's switch |
+| `status` | `active` \| `scheduled` \| `limit_reached` \| `expired` \| `off` | Where the coupon stands now (below); never stored |
+
+**`status`** is the first line that fits. The server's time is cut to whole seconds, and both ends of
+the date window count: at `starts_at` and at `expires_at` the coupon still works.
+
+| `status` | When |
+|---|---|
+| `off` | `is_active` is `false` |
+| `expired` | now is after `expires_at` |
+| `limit_reached` | `used_count` has reached `usage_limit` |
+| `scheduled` | now is before `starts_at` |
+| `active` | everything else |
+
+```json
+{
+  "id": 6,
+  "code": "KILN10",
+  "type": "percentage",
+  "amount_cents": null,
+  "percent_bps": 1000,
+  "min_subtotal_cents": 5000,
+  "starts_at": "2026-11-20T00:00:00+00:00",
+  "expires_at": "2026-12-31T23:59:59+00:00",
+  "usage_limit": 50,
+  "used_count": 4,
+  "is_active": true,
+  "status": "active"
+}
+```
+
+### Coupon list
+
+An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `status` | `active`, `scheduled`, `limit_reached`, `expired`, `off` | none: every status |
+| `q` | text, at most 100 characters once trimmed | none: no search |
+| `sort` | `used`, `used-desc`, `ends`, `ends-desc` | none: newest first |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 100 | `10` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field. `status` and `q` apply together.
+
+**Order.** `used` is by `used_count`, fewest first. `ends` is by `expires_at`, earliest first. Each
+`-desc` value reverses its order, and a coupon without an end date comes last in both directions.
+Without `sort`, and between coupons that tie, the newest comes first (`created_at`, then `id`), so
+pages are stable.
+
+**Search.** `q` matches any part of the code, ignoring case. `%`, `_` and `\` are ordinary characters.
+
+**Answer.** `{ data: Coupon[], links, meta }`, the usual paginator. A page past the last one has an
+empty `data`. `meta.total` is the number of coupons that match. The fields below are about **all of the
+store's coupons**: `status`, `q`, `sort`, `page` and `per_page` don't change them.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.counts` | `{ active, scheduled, limit_reached, expired, off }` (integers) | The coupons by `status` |
+| `meta.total_all` | integer | All of the store's coupons; `0` means it has none |
+| `meta.now` | string | The moment the statuses are worked out for |
+| `meta.newest_active` | `Coupon` \| null | The newest (`created_at`, then `id`) coupon whose `status` is `active` |
+| `meta.last_use` | `CouponLastUse` \| null | The newest order with any coupon of the store (below); `null` before the first one |
+| `meta.preview` | `CouponPreview` \| null | What shoppers see at checkout (below); `null` only when the store has no coupons |
+
+The number of queries doesn't grow with the number of coupons or orders.
+
+**`CouponLastUse`**: the newest (`created_at`, then `id`) order with a coupon that didn't expire.
+
+| Field | Type | Content |
+|---|---|---|
+| `coupon` | `Coupon` | The order's coupon, as it is now |
+| `order_number` | string | |
+| `placed_at` | string | The order's `created_at` |
+| `customer_name` | string | For the demo vendor, a real customer's name is hidden, as on orders (data-model.md §Hidden personal data) |
+| `discount_cents` | integer | The order's discount |
+| `items` | `OrderItem[]` | As in [customer.md](customer.md) §Order shapes |
+
+**`CouponPreview`**: one coupon at checkout. With a `last_use`, it shows that order's coupon and totals.
+Before the first use it shows `newest_active`, or the newest coupon when none is active, on a cart made
+from the store's products (§The example cart).
+
+| Field | Type | Content |
+|---|---|---|
+| `coupon` | `Coupon` | |
+| `kind` | `order` \| `example` \| `no_products` \| `below_minimum` | |
+| `totals` | `{ subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }` | Only for `order` (the order's own totals) and `example` (the example cart with the coupon) |
+| `min_subtotal_cents` | integer | Only for `below_minimum` |
+
+```json
+{
+  "data": [
+    { "id": 6, "code": "KILN10", "type": "percentage", "amount_cents": null, "percent_bps": 1000,
+      "min_subtotal_cents": 5000, "starts_at": "2026-11-20T00:00:00+00:00",
+      "expires_at": "2026-12-31T23:59:59+00:00", "usage_limit": 50, "used_count": 4,
+      "is_active": true, "status": "active" }
+  ],
+  "links": { "first": "...", "last": "...", "prev": null, "next": null },
+  "meta": {
+    "current_page": 1, "last_page": 1, "per_page": 10, "total": 1,
+    "counts": { "active": 2, "scheduled": 1, "limit_reached": 1, "expired": 1, "off": 1 },
+    "total_all": 6,
+    "now": "2026-12-27T14:30:00+00:00",
+    "newest_active": { "id": 6, "code": "KILN10", "type": "percentage", "amount_cents": null,
+      "percent_bps": 1000, "min_subtotal_cents": 5000, "starts_at": "2026-11-20T00:00:00+00:00",
+      "expires_at": "2026-12-31T23:59:59+00:00", "usage_limit": 50, "used_count": 4,
+      "is_active": true, "status": "active" },
+    "last_use": {
+      "coupon": { "id": 6, "code": "KILN10", "type": "percentage", "amount_cents": null,
+        "percent_bps": 1000, "min_subtotal_cents": 5000, "starts_at": "2026-11-20T00:00:00+00:00",
+        "expires_at": "2026-12-31T23:59:59+00:00", "usage_limit": 50, "used_count": 4,
+        "is_active": true, "status": "active" },
+      "order_number": "CH-000120",
+      "placed_at": "2026-12-26T16:05:00+00:00",
+      "customer_name": "Mona Hassan",
+      "discount_cents": 3220,
+      "items": [
+        { "product_id": 41, "variant_id": 90, "product_name": "Dinner plates, set of 4",
+          "variant_label": "", "sku": "PLATE-4", "unit_price_cents": 7200, "quantity": 4,
+          "line_total_cents": 28800, "product_slug": "dinner-plates-set-of-4", "image": null },
+        { "product_id": 44, "variant_id": 97, "product_name": "Ramen bowl", "variant_label": "",
+          "sku": "RAMEN-1", "unit_price_cents": 3400, "quantity": 1, "line_total_cents": 3400,
+          "product_slug": "ramen-bowl", "image": null }
+      ]
+    },
+    "preview": {
+      "coupon": { "id": 6, "code": "KILN10", "type": "percentage", "amount_cents": null,
+        "percent_bps": 1000, "min_subtotal_cents": 5000, "starts_at": "2026-11-20T00:00:00+00:00",
+        "expires_at": "2026-12-31T23:59:59+00:00", "usage_limit": 50, "used_count": 4,
+        "is_active": true, "status": "active" },
+      "kind": "order",
+      "totals": { "subtotal_cents": 32200, "discount_cents": 3220, "shipping_cents": 1500,
+        "tax_cents": 4057, "grand_total_cents": 34537 }
+    }
+  }
+}
+```
+
+### One coupon
+
+`GET /api/vendor/coupons/{id}` answers `{ data: Coupon }` with one field more:
+
+| Field | Type | Content |
+|---|---|---|
+| `last_used_at` | string \| null | When the newest order with this coupon that didn't expire was placed; `null` without one |
+
+```json
+{
+  "data": {
+    "id": 6, "code": "KILN10", "type": "percentage", "amount_cents": null, "percent_bps": 1000,
+    "min_subtotal_cents": 5000, "starts_at": "2026-11-20T00:00:00+00:00",
+    "expires_at": "2026-12-31T23:59:59+00:00", "usage_limit": 50, "used_count": 4,
+    "is_active": true, "status": "active", "last_used_at": "2026-12-26T16:05:00+00:00"
+  }
+}
+```
+
+### Adding a coupon
+
+| Field | Rules |
+|---|---|
+| `code` | required. Outer spaces are removed and letters become capitals; then it must be 3 to 40 of `A`–`Z`, `0`–`9`, `-` and `_` |
+| `type` | required: `fixed` or `percentage` |
+| `amount_cents` | required for `fixed`: integer from 1 to 10000000000. For `percentage`, left out or `null` |
+| `percent_bps` | required for `percentage`: integer from 1 to 10000. For `fixed`, left out or `null` |
+| `min_subtotal_cents` | optional or `null`: integer from 0 to 10000000000 |
+| `starts_at`, `expires_at` | optional or `null`: an ISO-8601 time with `Z` or an offset, years 2000 to 9999. Saved in UTC, without the fraction of a second. With both, `expires_at` must be after `starts_at`, otherwise `422` on `expires_at`. A time in the past is allowed |
+| `usage_limit` | optional or `null`: integer from 1 to 1000000 |
+| `is_active` | required boolean |
+
+The page sends the start of the first day and the end of the last day in the seller's time zone
+(`23:59:59.999`, saved as `23:59:59`), so the whole end day counts.
+
+A code the store already has, whatever that coupon's status, answers `409 COUPON_CODE_TAKEN`. Two
+requests with one code at once give one `201` and one `409`, so sending again after a lost answer
+never makes a second coupon. Another store may use the same code, and a deleted coupon's code is free
+again.
+
+```json
+{
+  "code": "kiln10",
+  "type": "percentage",
+  "percent_bps": 1000,
+  "min_subtotal_cents": 5000,
+  "starts_at": "2026-11-20T00:00:00.000Z",
+  "expires_at": "2026-12-31T23:59:59.999Z",
+  "usage_limit": 50,
+  "is_active": true,
+  "store_id": 3
+}
+```
+
+The success answer is `201 { data: Coupon }`, with `used_count` 0.
+
+### Changing a coupon
+
+`PATCH` changes only the fields that are sent. The rules are those of adding.
+
+- `null` clears `min_subtotal_cents`, `starts_at`, `expires_at` and `usage_limit`. The value field of
+  the coupon's type and `is_active` can't be `null`: `422`.
+- `code` and `type` are not accepted: sent, they are ignored. The other type's value field may be sent
+  only as `null`, which changes nothing; a number answers `422` on it.
+- The dates are checked together with the saved ones: `expires_at` must be after `starts_at`, otherwise
+  `422` on `expires_at`, also when only `starts_at` was sent.
+- A `usage_limit` below the coupon's uses answers `422 COUPON_LIMIT_TOO_LOW`, and `details.used_count`
+  holds the number. The two are compared while the coupon is locked. A limit equal to the uses is
+  allowed.
+
+A refused request changes nothing. A change applies to new checkouts: orders keep the code and the
+discount they were placed with.
+
+```json
+{ "usage_limit": 3, "store_id": 3 }
+```
+
+```json
+{
+  "code": "COUPON_LIMIT_TOO_LOW",
+  "message": "This coupon was already used 4 times.",
+  "errors": null,
+  "details": { "used_count": 4 }
+}
+```
+
+The success answer is `200 { data: Coupon }`, such as for `{ "is_active": false }`:
+
+```json
+{
+  "data": {
+    "id": 6, "code": "KILN10", "type": "percentage", "amount_cents": null, "percent_bps": 1000,
+    "min_subtotal_cents": 5000, "starts_at": "2026-11-20T00:00:00+00:00",
+    "expires_at": "2026-12-31T23:59:59+00:00", "usage_limit": 50, "used_count": 4,
+    "is_active": false, "status": "off"
+  }
+}
+```
+
+### Deleting a coupon
+
+A coupon that no order ever pointed to is deleted: `204`, and its code is free again. A coupon that any
+order points to, an expired one included, is kept and turned off instead: `200 { data: Coupon }` with
+`is_active: false`. So a coupon with `used_count` 0 can also be turned off instead of deleted. Asking
+again answers `200` the same way.
+
+```json
+{ "store_id": 3 }
+```
+
+```json
+{
+  "data": {
+    "id": 4, "code": "NEWYEAR15", "type": "percentage", "amount_cents": null, "percent_bps": 1500,
+    "min_subtotal_cents": 6000, "starts_at": "2027-01-01T00:00:00+00:00",
+    "expires_at": "2027-01-10T23:59:59+00:00", "usage_limit": 100, "used_count": 0,
+    "is_active": false, "status": "off"
+  }
+}
+```
+
+### The example cart
+
+`GET /api/vendor/coupons/example` shows one cart without and with a discount, so the form can follow
+what the seller types. It saves nothing. It is a `GET` because a suspended store may look at it.
+
+| Parameter | Rules |
+|---|---|
+| `type` | required: `fixed` or `percentage` |
+| `amount_cents` | required for `fixed`: integer from 1 to 10000000000. Not sent for `percentage` |
+| `percent_bps` | required for `percentage`: integer from 1 to 10000. Not sent for `fixed` |
+| `min_subtotal_cents` | optional: integer from 0 to 10000000000 |
+| `coupon_id` | optional integer: the saved coupon the form shows, so its last order is used |
+
+An empty parameter counts as not sent. A broken rule answers `422 VALIDATION_FAILED` on that
+parameter, and a `coupon_id` that is unknown or another store's answers `404 NOT_FOUND`. The rules in
+the query are used, not the saved ones; the dates, the limit and the switch play no part.
+
+**Which cart.** The items and prices of the coupon's newest order that didn't expire. Without
+`coupon_id` or such an order: the store's newest (`created_at`, then `id`) `active` product, its first
+active variant (`position`, then `id`) at today's price, in the smallest quantity from 1 to 10 that
+reaches `min_subtotal_cents`. Stock doesn't matter.
+
+**Answer.** `{ data: CouponExample }`, one of four cases by `kind`:
+
+| `kind` | When | Other fields |
+|---|---|---|
+| `cart` | There is a cart that reaches the minimum | `order_number` (`null` for a cart made from the products), `items`, `without`, `with`, `shipping`, `difference_cents` |
+| `order_below_minimum` | The coupon's last order is below `min_subtotal_cents` | `order_number`, `items`, `subtotal_cents`, `min_subtotal_cents` |
+| `no_products` | No order to show and no active product | — |
+| `below_minimum` | 10 pieces of the product don't reach the minimum | `min_subtotal_cents` |
+
+- **`items`**: `{ variant_id, product_name, variant_label, quantity, line_total_cents, image }[]`, as on
+  `OrderItem`.
+- **`without`, `with`**: `{ totals, items_after_discount_cents, vendor_share_cents }`. `totals` is
+  `{ subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }`, and
+  `vendor_share_cents` is the total minus the platform's fee. Both are computed with today's rules, as
+  checkout computes them, so they can differ from what an older order paid.
+- **`shipping`**: `lost` when shipping is free without the discount and charged with it, `free` when it
+  is free with the discount, otherwise `charged`.
+- **`difference_cents`**: `with.totals.grand_total_cents` minus `without.totals.grand_total_cents`. It
+  is positive when the discount brings back more shipping than it takes off.
+
+`GET /api/vendor/coupons/example?type=percentage&percent_bps=1000&min_subtotal_cents=5000&coupon_id=6`
+
+```json
+{
+  "data": {
+    "kind": "cart",
+    "order_number": "CH-000120",
+    "items": [
+      { "variant_id": 90, "product_name": "Dinner plates, set of 4", "variant_label": "",
+        "quantity": 4, "line_total_cents": 28800, "image": null },
+      { "variant_id": 97, "product_name": "Ramen bowl", "variant_label": "", "quantity": 1,
+        "line_total_cents": 3400, "image": null }
+    ],
+    "without": {
+      "totals": { "subtotal_cents": 32200, "discount_cents": 0, "shipping_cents": 0,
+        "tax_cents": 4508, "grand_total_cents": 36708 },
+      "items_after_discount_cents": 32200,
+      "vendor_share_cents": 35098
+    },
+    "with": {
+      "totals": { "subtotal_cents": 32200, "discount_cents": 3220, "shipping_cents": 1500,
+        "tax_cents": 4057, "grand_total_cents": 34537 },
+      "items_after_discount_cents": 28980,
+      "vendor_share_cents": 33088
+    },
+    "shipping": "lost",
+    "difference_cents": -2171
+  }
+}
+```
+
+The other three cases:
+
+```json
+{ "data": { "kind": "order_below_minimum", "order_number": "CH-000120",
+    "items": [{ "variant_id": 97, "product_name": "Ramen bowl", "variant_label": "", "quantity": 1,
+      "line_total_cents": 3400, "image": null }],
+    "subtotal_cents": 3400, "min_subtotal_cents": 5000 } }
+```
+
+```json
+{ "data": { "kind": "no_products" } }
+```
+
+```json
+{ "data": { "kind": "below_minimum", "min_subtotal_cents": 500000 } }
+```
 
 ## Landing page (P1 builder; draft read is P0)
 

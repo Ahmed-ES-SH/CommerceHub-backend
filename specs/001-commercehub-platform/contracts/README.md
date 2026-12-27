@@ -31,9 +31,10 @@ All routes are under `/api`. Five groups, each with its own middleware stack:
 - Requests and responses are JSON (`Accept: application/json`), except image uploads
   (`multipart/form-data`) and the subscriber CSV export (`text/csv`).
 - No vendor route chooses a store by id: the store is the authenticated user's store. Writes to the
-  store's details, logo and resubmission, to its landing page, and to its products, variants, photos
-  and stock, take an optional `store_id`, the store the page shows; one that isn't the seller's own
-  store's answers `409 STORE_CHANGED` and changes nothing (`store.same`, [vendor.md](vendor.md)).
+  store's details, logo and resubmission, to its landing page, to its coupons, and to its products,
+  variants, photos and stock, take an optional `store_id`, the store the page shows; one that isn't
+  the seller's own store's answers `409 STORE_CHANGED` and changes nothing (`store.same`,
+  [vendor.md](vendor.md)).
 
 ## Success shape
 
@@ -75,6 +76,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |
 | 409 | `PRODUCT_IN_ORDERS` | A product with an order, in any status, cannot be deleted; archive it instead |
 | 409 | `STOCK_CHANGED` | A product's stock change no longer matches the stock; `details.variants` holds the current numbers and nothing changed |
+| 409 | `COUPON_CODE_TAKEN` | The store already has a coupon with this code; nothing was saved |
 | 409 | `PRODUCT_BUSY` | A product's option names can't be renamed while another change holds one of its variants; nothing changed, so try again in a moment |
 | 409 | `PAYOUTS_CHANGED` | A payout was sent with a total paid out that is no longer the store's (`paid_out_cents_seen`); nothing was saved. `details` holds `available_cents`, `pending_cents`, `paid_out_cents` and `newest_payout` ([admin.md](admin.md) §Recording a payout) |
 | 422 | `VALIDATION_FAILED` | Form Request failure |
@@ -82,11 +84,12 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 422 | `CODE_EXPIRED` | The email code can no longer be used; ask for a new one |
 | 422 | `INSUFFICIENT_STOCK` | Reservation failed; nothing reserved |
 | 422 | `CART_EMPTY` | Checkout with no items for that store |
-| 422 | `COUPON_INVALID` | Coupon unknown, inactive, outside window, below minimum, limit reached |
-| 422 | `COUPON_ALREADY_USED` | Same customer already holds this coupon |
+| 422 | `COUPON_INVALID` | Checkout refused the coupon. `details.reason` is `not_valid` (unknown, turned off or not started), `expired`, `limit` or `minimum`; `minimum` also sends `details.min_subtotal_cents` ([customer.md](customer.md) §Coupons at checkout) |
+| 422 | `COUPON_ALREADY_USED` | The shopper already used this coupon; `details.reason` is `used` |
+| 422 | `COUPON_LIMIT_TOO_LOW` | A coupon's `usage_limit` was set below its uses; `details.used_count` holds them and nothing changed |
 | 422 | `STORE_ALREADY_EXISTS` | User already owns a store |
 | 422 | `INSUFFICIENT_BALANCE` | Payout larger than the store's available balance; nothing was saved. `details` holds `available_cents`, `pending_cents` and `paid_out_cents` as they are now |
-| 429 | `TOO_MANY_REQUESTS` | Throttle hit, or a checkout to try again in a moment (`Retry-After: 5`): the same one is still being prepared, or its order ended while the payment page was being opened |
+| 429 | `TOO_MANY_REQUESTS` | Throttle hit, or a checkout to try again in a moment (`Retry-After: 5`): the same one is still being prepared, its order ended while the payment page was being opened, or its coupon could be used again right after being refused |
 | 429 | `RESUBMIT_LIMIT_REACHED` | More than 3 resubmissions in 24 h (`Retry-After`: seconds until the next one works) |
 | 502 | `PAYMENT_PROVIDER_UNAVAILABLE` | Stripe call failed at checkout; reservation released |
 

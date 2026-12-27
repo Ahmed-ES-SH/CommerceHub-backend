@@ -255,12 +255,19 @@ A guest cart merge that was already done, so a retry does not add the quantities
 
 - `code` upper-case `^[A-Z0-9_-]{3,40}$`, unique per store; `fixed` (`amount_cents > 0`) or
   `percentage` (`percent_bps` 1–10000); optional `min_subtotal_cents`, `starts_at`/`expires_at`,
-  `usage_limit`, `is_active`; `used_count ≤ usage_limit` (DB).
+  `usage_limit`, `is_active`; `used_count ≤ usage_limit` (DB). Limits (App): amounts at most
+  10000000000 cents, `usage_limit` at most 1000000.
 - **Eligibility** (App): active, inside window, subtotal ≥ min, `used_count < usage_limit`, no
   non-expired order of this user with this coupon (DB `orders_coupon_once_per_customer` backs it).
+  The user's own `pending_payment` order in that store is not a use, because checkout reuses or
+  replaces it; when it holds this coupon, the limit counts one use fewer. A `confirmed` or
+  `cancelled` order still counts.
 - **Consume**: `UPDATE … SET used_count = used_count + 1 WHERE id = ? AND (usage_limit IS NULL OR
   used_count < usage_limit)` inside the checkout transaction. **Release**: decrement on every
-  `expired` ending only; never after payment.
+  `expired` ending only, and only by the call that ended a `pending_payment` order, so one use is
+  never given back twice; never after payment.
+- **Delete** (App): a coupon no order points to (expired ones included) is deleted; any other is
+  turned off.
 
 ### Order (Orders)
 
@@ -306,13 +313,13 @@ sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
 
 | Flow | Before transaction | In one transaction | After commit |
 |---|---|---|---|
-| Start checkout | load cart, compute hash and total; reuse the pending order when both are unchanged; check `FRONTEND_URL` and `STRIPE_PMC_ID`; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url under the order's lock, even if the order ended meanwhile (then no address is given out); on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
-| Abandon | Stripe expire session (409 `ORDER_ALREADY_PAID` if complete) | lock order; if a page was saved since it was read, stop, close that page and run again; release stock, release coupon, `expired`/`CUSTOMER_ABANDONED`, history | revalidate nothing |
+| Start checkout | load cart, check the coupon, compute hash (with the code) and total; reuse the pending order when both are unchanged; check `FRONTEND_URL` and `STRIPE_PMC_ID`; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url under the order's lock, even if the order ended meanwhile (then no address is given out); on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
+| Abandon | Stripe expire session (409 `ORDER_ALREADY_PAID` if complete) | lock order; if a page was saved since it was read, stop, close that page and run again; release stock and coupon only if this call ended a `pending_payment` order, `expired`/`CUSTOMER_ABANDONED`, history | revalidate nothing |
 | Session completed (pending, amount OK) | — | lock order, commit stock, `confirmed`/`paid`, clear cart rows, history with `payment_event_id` | confirmation email (P1) |
 | Session completed (pending, amount mismatch) | — | lock, release stock, `cancelled`, `paid → refund_pending`, history (`AMOUNT_MISMATCH`); coupon stays consumed (released only on `expired`, FR-035) | refund job, alert `auto_refund_amount_mismatch` |
 | Session completed (order expired) | — | lock, `paid → refund_pending` (status stays `expired`), history (`ORDER_NOT_PAYABLE`) | refund job, alert `auto_refund_order_not_payable` |
-| Session expired / async failed | — | release stock, release coupon, `expired` with reason | — |
-| Store suspended | after the suspension's commit: one queued job per pending order (5 tries), which first expires its Stripe session | per order, as for Abandon: release, release coupon, `expired`/`STORE_SUSPENDED` | revalidate |
+| Session expired / async failed | — | lock order; release stock and coupon only if this call ended a `pending_payment` order, `expired` with reason | — |
+| Store suspended | after the suspension's commit: one queued job per pending order (5 tries), which first expires its Stripe session | per order, as for Abandon: release (only if this call ended a `pending_payment` order), `expired`/`STORE_SUSPENDED` | revalidate |
 | Cancel paid order (P1) | — | lock order and check it ([below](#cancelling-a-paid-order)), `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`), revalidate; no email yet |
 | Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`); a late failure moves `refunded` to `refund_failed` | refund email on success; alert `refund_failed` and "refund delayed" email on failure. Never a ledger entry |
 

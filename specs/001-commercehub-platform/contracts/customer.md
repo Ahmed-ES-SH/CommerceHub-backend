@@ -42,8 +42,8 @@ Only this endpoint reads `merge_id`; the guest preview ignores it.
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/checkout/{storeSlug}/quote?coupon=` | — | `{ store, items, totals: { subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }, coupon: { code, applied, below_free_shipping_notice } \| null }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 COUPON_*`, `429` | US-CHK-01 AC5 |
-| `POST /api/checkout/{storeSlug}` | `{ shipping_address: { recipient_name, line1, line2?, city, state?, postal_code, country (ISO-2), phone? }, coupon_code? }` | `201` (new) or `200` (reused) `{ data: { order_id, number, checkout_url, reserved_until, reused: bool } }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 INSUFFICIENT_STOCK` (`details.variant_ids`), `422 COUPON_*`, `409 ORDER_ALREADY_PAID` (`details.order_number`), `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-01, US-CHK-02, FR-CO-1..3 |
+| `GET /api/checkout/{storeSlug}/quote?coupon=` | — | `{ store, items, totals: { subtotal_cents, discount_cents, shipping_cents, tax_cents, grand_total_cents }, coupon }` ([Coupons at checkout](#coupons-at-checkout)) | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `429` | US-CHK-01 AC5 |
+| `POST /api/checkout/{storeSlug}` | `{ shipping_address: { recipient_name, line1, line2?, city, state?, postal_code, country (ISO-2), phone? }, coupon_code? }` | `201` (new) or `200` (reused) `{ data: { order_id, number, checkout_url, reserved_until, reused: bool } }` | `404 STORE_UNAVAILABLE`, `422 CART_EMPTY`, `422 INSUFFICIENT_STOCK` (`details.variant_ids`), `422 COUPON_INVALID`, `422 COUPON_ALREADY_USED` (both with `details`, [Coupons at checkout](#coupons-at-checkout)), `409 ORDER_ALREADY_PAID` (`details.order_number`), `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-01, US-CHK-02, FR-CO-1..3 |
 | `GET /api/orders/{number}/status` | — | `{ number, status, payment_status, fulfillment_status }` (return page polls this; never confirms anything) | `404` (other user's order) | US-CHK-03 AC1 |
 | `POST /api/orders/{number}/abandon` | — | `200 OrderDetail` (`expired`) | `404` (other user's order), `409 ORDER_ALREADY_PAID` (`details.order_number`), `409 ILLEGAL_TRANSITION`, `429`, `502 PAYMENT_PROVIDER_UNAVAILABLE` | US-CHK-04 AC2 |
 | `GET /api/orders` (P1) | `?group=&q=&page=&per_page=` (below) | `OrderSummary[]` across stores, paginated, with `meta.counts`, `meta.orders_count` and `meta.stores_count` | `422` | US-ORD-04 |
@@ -58,8 +58,8 @@ than the cart's.
 Starting a checkout:
 
 - **Reuse:** the shopper's pending order for that store is returned (`200`, `reused: true`) while the
-  cart and the grand total are still the same and 5 minutes of its time are left. Otherwise its
-  payment page is closed, the order expires and a new one is made (`201`).
+  cart, the coupon code and the grand total are still the same and 5 minutes of its time are left.
+  Otherwise its payment page is closed, the order expires and a new one is made (`201`).
 - **Way back from Stripe:** `{FRONTEND_URL}/{locale}/checkout/{storeSlug}/return?order={number}`. Leaving
   the payment page without paying adds `&canceled=1`. The locale is the request's `Accept-Language`
   (`ar` or `en`, otherwise `en`). A reused order keeps the addresses it was made with.
@@ -83,6 +83,94 @@ Abandoning an order closes its payment page first, then ends the order and frees
   keeps its state.
 - `ILLEGAL_TRANSITION`: the order was cancelled.
 - `PAYMENT_PROVIDER_UNAVAILABLE`: Stripe didn't answer. The order still waits for payment.
+
+### Coupons at checkout
+
+**Reading the code** (the quote's `coupon` and checkout's `coupon_code`). Outer spaces are removed and
+letter case is ignored. A code that isn't sent, or is `null` or empty once trimmed, means no coupon. A
+badly written code (not 3 to 40 of `A`–`Z`, `0`–`9`, `-` and `_`) is refused as `not_valid`, never as
+`VALIDATION_FAILED`. A quote's `coupon` that isn't text, such as `coupon[]=`, counts as none;
+checkout's `coupon_code` that isn't a string or `null` answers `422 VALIDATION_FAILED` on
+`coupon_code`.
+
+**Reasons for refusing.** Checked in this order; the first that fits is the answer. Dates are compared
+with the server's time cut to whole seconds, and `starts_at` and `expires_at` both still work.
+
+| `reason` | When |
+|---|---|
+| `not_valid` | A badly written code, no such code in this store, a coupon that is turned off, or one that hasn't started |
+| `expired` | `expires_at` has passed |
+| `used` | The shopper already has a confirmed or cancelled order with this coupon |
+| `limit` | The coupon's uses have reached `usage_limit` |
+| `minimum` | The subtotal, before the discount, is below `min_subtotal_cents` |
+
+**The shopper's own unpaid order** in this store is not a use, in the quote and at checkout, because
+checkout reuses or replaces it. When it holds this same coupon, `limit` also counts one use fewer. A
+paid or cancelled order still counts, and an expired one never does.
+
+**The discount.** A percentage is `subtotal_cents × percent_bps / 10000`, rounded half up once; a
+fixed coupon takes its `amount_cents`. It is never more than the subtotal. Shipping (and whether it is
+free), tax and the platform's fee are counted from the items after the discount (spec §8.2).
+
+**`coupon` in the quote** is `null` when no code was sent. Otherwise:
+
+| Field | Type | Content |
+|---|---|---|
+| `code` | string | The code as read: trimmed, in capitals |
+| `applied` | boolean | Whether `totals` include the discount |
+| `reason` | `not_valid` \| `expired` \| `used` \| `limit` \| `minimum` \| null | Why it was refused; `null` when applied |
+| `type` | `fixed` \| `percentage` | |
+| `percent_bps` | integer \| null | `null` for a fixed coupon |
+| `amount_cents` | integer \| null | The coupon's fixed amount, `null` for a percentage. What was taken off is `totals.discount_cents` |
+| `min_subtotal_cents` | integer \| null | |
+| `below_free_shipping_notice` | boolean | `true` when the discount is applied and the items reach the free shipping limit before it and not after it |
+
+A refused code never fails the quote: it answers `200` with `discount_cents` `0` and the totals
+without the discount. With `not_valid`, `coupon` holds only `code`, `applied: false` and `reason`, so
+nothing about a hidden or scheduled coupon is told. The other four reasons send every field.
+
+```json
+{
+  "totals": { "subtotal_cents": 32200, "discount_cents": 3220, "shipping_cents": 1500, "tax_cents": 4057,
+    "grand_total_cents": 34537 },
+  "coupon": { "code": "KILN10", "applied": true, "reason": null, "type": "percentage", "percent_bps": 1000,
+    "amount_cents": null, "min_subtotal_cents": 5000, "below_free_shipping_notice": true }
+}
+```
+
+```json
+{ "coupon": { "code": "NEWYEAR15", "applied": false, "reason": "not_valid" } }
+```
+
+**Paying with a refused code** answers `422`. No order is made, and the shopper's pending order for
+this store is left as it is, with its payment page open.
+
+| Code | `details` |
+|---|---|
+| `COUPON_INVALID` | `{ reason }`, one of `not_valid`, `expired`, `limit`; or `{ reason: "minimum", min_subtotal_cents }` |
+| `COUPON_ALREADY_USED` | `{ reason: "used" }` |
+
+```json
+{
+  "code": "COUPON_INVALID",
+  "message": "This coupon needs a larger subtotal.",
+  "errors": null,
+  "details": { "reason": "minimum", "min_subtotal_cents": 5000 }
+}
+```
+
+**Using the coupon.** The new order takes one use in the transaction that reserves its stock, and keeps
+the code (`coupon_code`) and the discount. An order that ends unpaid (`expired`) gives the use back,
+once. A paid order never does, also when it is cancelled; neither does an order cancelled for a wrong
+amount. A late payment releases nothing.
+
+- **The coupon changes or runs out while the order is being made:** the same `422` answers and nothing
+  of the new order is saved. An older pending order that was being replaced has already ended. When
+  the coupon can be used again by the time it is read for the reason, the answer is `429` with
+  `Retry-After: 5` instead, and trying again works.
+- **An unpaid order keeps its discount** when the seller changes or turns off the coupon meanwhile, if
+  it is paid with "Continue payment" (its `checkout_url`). Starting a checkout again checks the coupon
+  as it is then: a refused code answers `422`, and a new total replaces the order.
 
 ### Order shapes
 
