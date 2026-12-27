@@ -4,13 +4,16 @@ use App\Domain\Cart\Models\CartItem;
 use App\Domain\Catalog\Models\Category;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
+use App\Domain\Coupons\Models\Coupon;
 use App\Domain\Identity\Models\User;
 use App\Domain\Inventory\Actions\ReserveStock;
 use App\Domain\Orders\Actions\AdvanceFulfillment;
 use App\Domain\Orders\Enums\FulfillmentStatus;
 use App\Domain\Orders\Enums\OrderActorType;
+use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderItem;
+use App\Domain\Payments\Data\CheckoutSessionRequest;
 use App\Domain\Payments\Data\ExpireSessionRequest;
 use App\Domain\Payments\Models\PaymentEvent;
 use App\Domain\Payments\StripeGateway;
@@ -24,6 +27,8 @@ use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\Sanctum;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
@@ -326,4 +331,112 @@ function advanceDelivery(Order $order, FulfillmentStatus $to): Order
     }
 
     return $order;
+}
+
+/**
+ * Puts the quantity of a new variant of the store into the shopper's cart.
+ */
+function variantInCartOf(User $shopper, Store $store, int $stock, int $quantity, int $priceCents = 14000): ProductVariant
+{
+    $variant = ProductVariant::factory()->for(Product::factory()->for($store)->active())->withStock($stock)->create(['price_cents' => $priceCents]);
+    CartItem::factory()->for($shopper)->create(['variant_id' => $variant->id, 'quantity' => $quantity]);
+
+    return $variant;
+}
+
+/**
+ * A Stripe double that opens cs_test_1, cs_test_2, … and records every call in order.
+ */
+function fakeStripeSessions(): object
+{
+    $calls = new class
+    {
+        /** @var list<CheckoutSessionRequest|ExpireSessionRequest> */
+        public array $requests = [];
+    };
+
+    test()->mock(StripeGateway::class, function (MockInterface $stripe) use ($calls) {
+        $stripe->shouldReceive('createCheckoutSession')->andReturnUsing(function (CheckoutSessionRequest $request) use ($calls): array {
+            $calls->requests[] = $request;
+            $sessionNumber = count(array_filter($calls->requests, fn (object $call): bool => $call instanceof CheckoutSessionRequest));
+
+            return ['id' => "cs_test_{$sessionNumber}", 'url' => "https://checkout.stripe.test/cs_test_{$sessionNumber}"];
+        });
+        $stripe->shouldReceive('expireCheckoutSession')->andReturnUsing(function (ExpireSessionRequest $request) use ($calls): void {
+            $calls->requests[] = $request;
+        });
+    });
+
+    return $calls;
+}
+
+/**
+ * A signed-in shopper with two units of one store's variant in the cart, and a fake Stripe.
+ *
+ * @return array{User, Store, object}
+ */
+function shopperAtCheckout(int $priceCents = 14000): array
+{
+    $shopper = User::factory()->create();
+    $store = Store::factory()->sellable()->create();
+    variantInCartOf($shopper, $store, stock: 10, quantity: 2, priceCents: $priceCents);
+    Sanctum::actingAs($shopper);
+
+    return [$shopper, $store, fakeStripeSessions()];
+}
+
+function checkOutWithCode(Store $store, ?string $couponCode): TestResponse
+{
+    return test()->postJson("/api/checkout/{$store->slug}", ['shipping_address' => shippingAddress(), 'coupon_code' => $couponCode]);
+}
+
+/**
+ * A coupon of the store with one use, which a paid order of the buyer holds.
+ *
+ * @param  User|null  $buyer  null for some other shopper
+ * @param  array<string, mixed>  $attributes  of the coupon
+ */
+function couponHeldByAPaidOrder(Store $store, ?User $buyer = null, array $attributes = []): Coupon
+{
+    $coupon = Coupon::factory()->for($store)->create(['used_count' => 1, ...$attributes]);
+    Order::factory()->for($buyer ?? User::factory()->create())->for($store)->paid()
+        ->create(['coupon_id' => $coupon->id, 'coupon_code' => $coupon->code]);
+
+    return $coupon;
+}
+
+/**
+ * Signs in as the store's seller.
+ */
+function actingAsSellerOf(Store $store): Store
+{
+    Sanctum::actingAs($store->owner);
+
+    return $store;
+}
+
+/**
+ * An order of the coupon's store that points to the coupon. It takes no use of its own.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function orderWithCoupon(Coupon $coupon, array $attributes = []): Order
+{
+    return Order::factory()->paid()->create([
+        'store_id' => $coupon->store_id,
+        'coupon_id' => $coupon->id,
+        'coupon_code' => $coupon->code,
+        ...$attributes,
+    ]);
+}
+
+/**
+ * Asserts the coupon's `used_count`, which is also the number of its orders that aren't expired.
+ */
+function expectCouponUses(Coupon $coupon, int $uses): void
+{
+    $holdingOrders = Order::query()->where('coupon_id', $coupon->id)->whereNot('status', OrderStatus::Expired)->count();
+
+    expect($coupon->fresh()->used_count)->toBe($uses)
+        ->and($holdingOrders)->toBe($uses);
 }

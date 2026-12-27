@@ -34,40 +34,6 @@ use Mockery\MockInterface;
  * StripeGateway is mocked.
  */
 
-function variantInCartOf(User $shopper, Store $store, int $stock, int $quantity, int $priceCents = 14000): ProductVariant
-{
-    $variant = ProductVariant::factory()->for(Product::factory()->for($store)->active())->withStock($stock)->create(['price_cents' => $priceCents]);
-    CartItem::factory()->for($shopper)->create(['variant_id' => $variant->id, 'quantity' => $quantity]);
-
-    return $variant;
-}
-
-/**
- * A Stripe double that opens cs_test_1, cs_test_2, … and records every call in order.
- */
-function fakeStripeSessions(): object
-{
-    $calls = new class
-    {
-        /** @var list<CheckoutSessionRequest|ExpireSessionRequest> */
-        public array $requests = [];
-    };
-
-    test()->mock(StripeGateway::class, function (MockInterface $stripe) use ($calls) {
-        $stripe->shouldReceive('createCheckoutSession')->andReturnUsing(function (CheckoutSessionRequest $request) use ($calls): array {
-            $calls->requests[] = $request;
-            $sessionNumber = count(array_filter($calls->requests, fn (object $call): bool => $call instanceof CheckoutSessionRequest));
-
-            return ['id' => "cs_test_{$sessionNumber}", 'url' => "https://checkout.stripe.test/cs_test_{$sessionNumber}"];
-        });
-        $stripe->shouldReceive('expireCheckoutSession')->andReturnUsing(function (ExpireSessionRequest $request) use ($calls): void {
-            $calls->requests[] = $request;
-        });
-    });
-
-    return $calls;
-}
-
 /**
  * Checks out once. The closure ends the new order while Stripe is still opening its page, cs_test_1.
  *

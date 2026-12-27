@@ -2,6 +2,7 @@
 
 namespace App\Domain\Orders\Actions;
 
+use App\Domain\Coupons\Actions\ReleaseCoupon;
 use App\Domain\Inventory\Actions\ReleaseStock;
 use App\Domain\Orders\Data\OrderTransition;
 use App\Domain\Orders\Enums\OrderActorType;
@@ -14,15 +15,16 @@ use App\Support\ApiException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Ends an unpaid order: `expired` and its stock released, in one transaction (FR-030). Expiring
- * an order twice changes nothing; a paid order is refused. The caller closes the Stripe session
- * first.
+ * Ends an unpaid order: `expired`, its stock released and its coupon use given back, in one
+ * transaction (FR-030). Expiring an order twice changes nothing; a paid order is refused. The caller
+ * closes the Stripe session first.
  */
 class ExpireOrder
 {
     public function __construct(
         private TransitionOrder $transitionOrder,
         private ReleaseStock $releaseStock,
+        private ReleaseCoupon $releaseCoupon,
     ) {}
 
     /**
@@ -71,8 +73,15 @@ class ExpireOrder
     private function expire(Order $order, OrderTransition $transition): Order
     {
         DB::transaction(function () use ($order, $transition): void {
+            // Read under the lock: only the call that ends a pending order gives its coupon use back.
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+
             $this->transitionOrder->handle($order, $transition);
             $this->releaseStock->handle($order, $transition->actorType, $transition->actorId);
+
+            if ($locked->status === OrderStatus::PendingPayment) {
+                $this->releaseCoupon->handle($locked);
+            }
         });
 
         return $order;
