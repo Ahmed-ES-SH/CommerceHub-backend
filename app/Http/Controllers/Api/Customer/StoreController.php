@@ -6,6 +6,7 @@ use App\Domain\Stores\Actions\CreateStore;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Store\CreateStoreRequest;
 use App\Http\Resources\VendorStoreResource;
+use App\Support\EmailLocale;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 
@@ -21,6 +22,7 @@ class StoreController extends Controller
             $request->validated('slug'),
             $request->validated('description'),
             $request->validated('theme'),
+            EmailLocale::of($request),
         );
 
         return (new VendorStoreResource($store))->response()->setStatusCode(201);

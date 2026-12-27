@@ -127,4 +127,36 @@ return [
             ],
         ],
     ],
+    'page' => [
+        [
+            'type' => 'featured_products',
+            'props' => [
+                'heading' => 'Most plugged in',
+                'product_slugs' => ['braided-usb-c-cable', 'gan-charger-65-w', 'compact-mechanical-keyboard'],
+            ],
+        ],
+        [
+            'type' => 'product_grid',
+            'props' => [
+                'heading' => 'All the gear',
+                'lede' => 'Filter by what you need to plug in.',
+                'show_filter' => true,
+            ],
+        ],
+        [
+            'type' => 'hero',
+            'props' => [
+                'heading' => 'Desk tech that just works',
+                'subheading' => 'Cables, chargers and small gadgets, tested on our own desks before they reach yours.',
+            ],
+        ],
+        [
+            'type' => 'newsletter_cta',
+            'props' => [
+                'heading' => 'Restock alerts',
+                'body' => 'One email when sold-out gear is back. Nothing else.',
+                'button_label' => 'Alert me',
+            ],
+        ],
+    ],
 ];

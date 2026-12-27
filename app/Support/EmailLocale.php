@@ -6,7 +6,8 @@ use Illuminate\Http\Request;
 
 /**
  * The language of the page someone is on, which the BFF sends in Accept-Language. The emails they ask
- * for are written in it (PRD US-I18N-06 AC4), and Stripe sends them back to the page in it.
+ * for are written in it (PRD US-I18N-06 AC4), Stripe sends them back to the page in it, and so is the
+ * default landing page of a store they open.
  */
 final class EmailLocale
 {

@@ -26,7 +26,8 @@ use RuntimeException;
  * Seeds the sample catalogue from the frontend's mock data, keeping the same slugs and SKUs so
  * links and icons keep working. Every row is looked up by its natural key (store and product slug,
  * variant SKU) and created only when missing, so a second run changes nothing and user data stays.
- * The one exception: a sample store owner from an earlier run that is not marked `is_demo` yet.
+ * Two exceptions: a sample store owner from an earlier run that is not marked `is_demo` yet, and a
+ * sample store's landing page that is still the default one (SampleStorePage).
  */
 class CatalogueSeeder extends Seeder
 {
@@ -45,6 +46,7 @@ class CatalogueSeeder extends Seeder
         private readonly CreateStore $createStore,
         private readonly ChangeStoreStatus $changeStoreStatus,
         private readonly AdjustStock $adjustStock,
+        private readonly SampleStorePage $sampleStorePage,
     ) {}
 
     public function run(): void
@@ -55,6 +57,10 @@ class CatalogueSeeder extends Seeder
             $data = $this->storeData($slug);
             $store = $this->seedStore($data);
             $this->seedProducts($store, $data['products'], $categoryIds);
+
+            if (isset($data['page'])) {
+                $this->sampleStorePage->seed($store, $data, $categoryIds);
+            }
         }
 
         $this->markOwnersAsSeededPeople();
@@ -81,7 +87,8 @@ class CatalogueSeeder extends Seeder
      *             compare_at_price_cents: int|null,
      *             on_hand: int
      *         }>
-     *     }>
+     *     }>,
+     *     page?: list<array{type: string, props: array<string, mixed>}>
      * }
      */
     private function storeData(string $slug): array

@@ -127,4 +127,42 @@ return [
             ],
         ],
     ],
+    'page' => [
+        [
+            'type' => 'featured_products',
+            'props' => [
+                'heading' => 'Staff picks',
+                'product_slugs' => ['field-notebook-dot-grid', 'demonstrator-fountain-pen', 'cedar-pencils-set-of-6'],
+            ],
+        ],
+        [
+            'type' => 'product_grid',
+            'props' => [
+                'heading' => 'On the desk',
+                'show_filter' => true,
+            ],
+        ],
+        [
+            'type' => 'hero',
+            'props' => [
+                'heading' => 'Good paper, honest pens',
+                'subheading' => 'Notebooks, pens and desk goods we use ourselves, chosen for paper that takes fountain-pen ink without a fight.',
+            ],
+        ],
+        [
+            'type' => 'text_image',
+            'props' => [
+                'heading' => 'Why paper still matters',
+                'body' => "We test every notebook with a broad fountain-pen nib before it goes on the shelf. If the ink feathers or shows through, we don't stock it.",
+            ],
+        ],
+        [
+            'type' => 'newsletter_cta',
+            'props' => [
+                'heading' => 'Letters from the desk',
+                'body' => 'A monthly note on new paper, pens worth trying and how we use them.',
+                'button_label' => 'Subscribe',
+            ],
+        ],
+    ],
 ];

@@ -4,13 +4,12 @@ namespace App\Domain\Stores\Actions;
 
 use App\Domain\Identity\Models\User;
 use App\Domain\StorePages\Models\StorePage;
+use App\Domain\StorePages\Support\DefaultPage;
 use App\Domain\Stores\Enums\StoreActorType;
 use App\Domain\Stores\Exceptions\StoreAlreadyExists;
 use App\Domain\Stores\Models\Store;
-use App\Domain\Stores\Support\StoreLimits;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -24,14 +23,15 @@ class CreateStore
 
     /**
      * @param  array{primary_color: string, font: string}|null  $theme
+     * @param  string  $locale  the seller's language, in which the default landing page is written
      *
      * @throws StoreAlreadyExists also when a concurrent request wins the owner_id unique
      * @throws ValidationException when the address was taken after it was validated
      */
-    public function handle(User $owner, string $name, string $slug, string $description, ?array $theme = null): Store
+    public function handle(User $owner, string $name, string $slug, string $description, ?array $theme = null, string $locale = 'en'): Store
     {
         try {
-            $store = DB::transaction(function () use ($owner, $name, $slug, $description, $theme): Store {
+            $store = DB::transaction(function () use ($owner, $name, $slug, $description, $theme, $locale): Store {
                 if ($owner->store()->exists()) {
                     throw new StoreAlreadyExists;
                 }
@@ -47,21 +47,7 @@ class CreateStore
 
                 $this->changeStoreStatus->recordCreation($store, StoreActorType::Vendor, $owner);
 
-                $sections = [
-                    [
-                        'id' => (string) Str::uuid(),
-                        'type' => 'hero',
-                        'props' => [
-                            'heading' => $store->name,
-                            'subheading' => $this->subheading($description),
-                        ],
-                    ],
-                    [
-                        'id' => (string) Str::uuid(),
-                        'type' => 'product_grid',
-                        'props' => ['heading' => 'All products', 'show_filter' => true],
-                    ],
-                ];
+                $sections = DefaultPage::sections($store->name, $description, $locale);
 
                 StorePage::query()->create([
                     'store_id' => $store->id,
@@ -69,6 +55,7 @@ class CreateStore
                     'published_sections' => $sections,
                     'schema_version' => 1,
                     'published_at' => now(),
+                    'draft_saved_at' => now(),
                 ]);
 
                 return $store->refresh();
@@ -83,21 +70,5 @@ class CreateStore
         }
 
         return $store;
-    }
-
-    /**
-     * The hero subheading is the store description, cut to the section limit (data-model.md
-     * §StorePage). The cut counts characters, not display width: `Str::limit` would measure the
-     * width of Arabic text with diacritics and could leave more than the limit behind.
-     */
-    private function subheading(string $description): string
-    {
-        if (mb_strlen($description) <= StoreLimits::MAX_HERO_SUBHEADING_LENGTH) {
-            return $description;
-        }
-
-        $cut = rtrim(mb_substr($description, 0, StoreLimits::MAX_HERO_SUBHEADING_LENGTH - 1));
-
-        return $cut.'…';
     }
 }

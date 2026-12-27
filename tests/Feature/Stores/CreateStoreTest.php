@@ -47,7 +47,8 @@ describe('US-STORE-01 FR-006 create store', function () {
         $store = Store::query()->where('owner_id', $owner->id)->firstOrFail();
         $page = StorePage::query()->where('store_id', $store->id)->sole();
         expect($page->schema_version)->toBe(1)
-            ->and($page->published_at)->not->toBeNull()
+            ->and($page->published_at)->toEqual(now())
+            ->and($page->draft_saved_at)->toEqual(now())
             ->and($page->draft_sections)->toBe($page->published_sections)
             ->and($page->draft_sections)->toHaveCount(2);
 
@@ -62,6 +63,20 @@ describe('US-STORE-01 FR-006 create store', function () {
             ->and($sectionIds[0])->not->toBe($sectionIds[1])
             ->and(Str::isUuid($sectionIds[0]))->toBeTrue()
             ->and(Str::isUuid($sectionIds[1]))->toBeTrue();
+    });
+
+    it('writes the All products heading in Arabic for an Arabic seller', function () {
+        $owner = User::factory()->create();
+
+        $this->actingAs($owner)->withHeader('Accept-Language', 'ar-EG,ar;q=0.9,en;q=0.8')->postJson('/api/stores', [
+            'name' => 'Ada Shop',
+            'slug' => 'ada-shop',
+            'description' => 'A shop of Ada.',
+        ])->assertCreated();
+
+        $sections = StorePage::query()->where('store_id', $owner->store()->sole()->id)->sole()->published_sections;
+
+        expect($sections[1]['props']['heading'])->toBe('كل المنتجات');
     });
 
     it('cuts a long description for the hero subheading', function () {
