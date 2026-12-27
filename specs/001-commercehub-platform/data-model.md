@@ -111,26 +111,52 @@ any other pair.
 
 - `draft_sections` and `published_sections`: ordered arrays of `{ id: uuid, type, props }`.
   `schema_version` starts at 1. Publish copies draft → published and sets `published_at`.
+- `draft_version` (integer, default 1, DB `>= 1`): grows by 1 with each change to the draft. Saving and
+  publishing send the version last seen; another one answers `409 PAGE_CHANGED`, so two tabs don't
+  overwrite each other (contracts/vendor.md §Landing page).
+- `draft_saved_at` (nullable): when the draft was last saved. The migration that adds the two columns
+  fills it from `updated_at` on existing rows.
 - **Section types and props** (App validation per type; Zod mirror in the frontend):
 
 | Type | Props (all text plain, escaped on render) |
 |---|---|
-| `hero` | `heading` (≤80, required), `subheading` (≤240, required), `cta_label` (≤40), `cta_href` (relative path or `/s/{slug}/…`), `image_key` (optional product image key of this store) |
-| `featured_products` | `heading` (≤60, required), `product_ids` (1–8 ids, active products of this store) |
+| `hero` | `heading` (≤80, required), `subheading` (≤240, required), `cta_label` (≤40), `cta_href` (link, ≤500), `image_key` (optional photo) |
+| `featured_products` | `heading` (≤60, required), `product_ids` (1–8 product ids, required) |
 | `product_grid` | `heading` (≤60, required), `lede` (≤200), `show_filter` (boolean, default true) |
-| `categories_grid` | `heading` (≤120), `category_ids` (1–12 global category ids, required) |
-| `banner` | `text` (≤200, required), `cta_label` (≤40), `cta_href` (relative) |
-| `text_image` | `heading` (≤120), `body` (≤2000, required), `image_key` (optional), `image_side` (`left`/`right`) |
+| `categories_grid` | `heading` (≤120), `category_ids` (1–12 category ids, required) |
+| `banner` | `text` (≤200, required), `cta_label` (≤40), `cta_href` (link, ≤500) |
+| `text_image` | `heading` (≤120), `body` (≤2000, required), `image_key` (optional photo), `image_side` (`left`/`right`, optional) |
 | `faq` | `heading` (≤120), `items` (1–20 × `{question ≤200, answer ≤1000}`, both required) |
 | `newsletter_cta` | `heading` (≤60, required), `body` (≤240, required), `button_label` (≤30, required) |
 
-- **Rules**: max 20 sections; unknown `type` rejected; no field accepts HTML; ids in props must
-  belong to the vendor's store (tenant check). `cta_label` and `cta_href` come together or not at all.
-  `image_side` needs an `image_key`. Lengths are counted after trimming. The limits match the built
-  storefront, which skips a section that breaks them (PRD OQ-27).
-- `product_grid` lists every active product. `text_image` without `image_key` is the plain text
-  section; there is no separate `text` type. Photos are always product images of the store.
+- **Shape rules** (`422 VALIDATION_FAILED`; error keys in contracts/vendor.md): at most 20 sections,
+  and the list may be empty; `id` is a UUID used once in the page; an unknown `type` is refused;
+  unknown fields in `props` are dropped; no field accepts HTML.
+  - Lengths are counted in Unicode code points after trimming: an emoji of one code point counts as
+    one. A null character is refused in every text (PostgreSQL can't store it).
+  - `cta_label` and `cta_href` come together or not at all (`hero`, `banner`).
+  - A link (`cta_href`) starts with exactly one `/`, has no backslash and no control character, and
+    has at most 500 characters.
+  - `image_side` without `image_key` is dropped, not refused. `image_key` without `image_side` is
+    allowed.
+  - The ids in `product_ids` and in `category_ids` are distinct integers.
+- **Picks** (`product_ids`, `category_ids`, `image_key`), checked against the locked row when the
+  draft is saved: a product or a photo belongs to this store, whatever the product's status; a
+  category is an existing level-2 category, active or not. An id or key that the current draft or
+  published page already has is always accepted, even when it was deleted since or its category was
+  moved to the top level, so an old pick never blocks a save.
+- **Stored form:** texts are trimmed; an optional field that is missing, `null` or blank is left out
+  of `props`, never stored as `null`; `show_filter` is always stored (default `true`); ids are
+  integers. The frontend relies on this.
+- `product_grid` lists every product the page gets. `text_image` without `image_key` is the plain text
+  section; there is no separate `text` type. Photos are always product images of the store, and one
+  shows as long as it exists, also when its product is archived.
 - **Default page** (`CreateStore`): `hero` (store name, start of the description) and `product_grid`.
+  The `product_grid` heading is written in the seller's language, chosen from `Accept-Language` like
+  the emails: `All products`, or `كل المنتجات` in Arabic. `CreateStore` sets `draft_saved_at` to now,
+  like `published_at`.
+- **Known limits:** a store's page shows at most its newest 200 active products, plus the picked ones.
+  Publishing replaces the old version for good.
 
 ### Category (Catalog)
 

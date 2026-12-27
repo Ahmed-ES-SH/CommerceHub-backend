@@ -31,9 +31,9 @@ All routes are under `/api`. Five groups, each with its own middleware stack:
 - Requests and responses are JSON (`Accept: application/json`), except image uploads
   (`multipart/form-data`) and the subscriber CSV export (`text/csv`).
 - No vendor route chooses a store by id: the store is the authenticated user's store. Writes to the
-  store's details, logo and resubmission, and to its products, variants, photos and stock, take an
-  optional `store_id`, the store the page shows; one that isn't the seller's own store's answers
-  `409 STORE_CHANGED` and changes nothing (`store.same`, [vendor.md](vendor.md)).
+  store's details, logo and resubmission, to its landing page, and to its products, variants, photos
+  and stock, take an optional `store_id`, the store the page shows; one that isn't the seller's own
+  store's answers `409 STORE_CHANGED` and changes nothing (`store.same`, [vendor.md](vendor.md)).
 
 ## Success shape
 
@@ -71,6 +71,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 409 | `ORDER_NOT_CANCELLABLE` | Cancel not allowed for the order's state |
 | 409 | `ILLEGAL_TRANSITION` | Store/order/fulfillment transition not allowed, or an alert already resolved |
 | 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject), or a vendor change was sent for a store that is no longer the seller's (`store_id`) |
+| 409 | `PAGE_CHANGED` | The landing page's draft was saved from another tab or device after this page read it; nothing was saved or published. Load the page again. No `details` |
 | 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |
 | 409 | `PRODUCT_IN_ORDERS` | A product with an order, in any status, cannot be deleted; archive it instead |
 | 409 | `STOCK_CHANGED` | A product's stock change no longer matches the stock; `details.variants` holds the current numbers and nothing changed |

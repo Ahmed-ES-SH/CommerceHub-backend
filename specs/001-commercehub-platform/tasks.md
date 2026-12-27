@@ -271,7 +271,7 @@ store's products are absent; a price change triggers one `store:{id}` revalidati
 - [X] T108 [US4] Create the default landing page when a store is created: extend `app/Domain/Stores/Actions/CreateStore.php` to insert a `StorePage` with a default `hero` + `featured_products` section in both `data-model.md` `StorePage.draft_sections` and `StorePage.published_sections` (FR-017)
 - [X] T109 [US4] Dispatch `RevalidateStorefront::forStore()` after commit from the catalog actions in `app/Domain/Catalog/Actions/` (T094–T096), `ChangeStoreStatus`, `UpdateStoreLogo`/`RemoveStoreLogo`; `forPlatformHome()` on store status changes, so T103 passes
 
-- [ ] T220 [US4] Default landing page (FR-017, PRD OQ-27): update the `CreateStore` test first, then insert `hero` (store name, first 240 characters of the description) and `product_grid` instead of `hero` + an empty `featured_products`, which breaks the new section rules (L3)
+- [X] T220 [US4] Default landing page (FR-017, PRD OQ-27): update the `CreateStore` test first, then insert `hero` (store name, first 240 characters of the description) and `product_grid` (heading `All products`, or `كل المنتجات` for an Arabic seller, from `Accept-Language`) instead of `hero` + an empty `featured_products`, which breaks the new section rules (L3)
 
 **Checkpoint**: quickstart scenario 5 passes in tests; T100–T103 green.
 
@@ -462,12 +462,12 @@ while a refund is pending, succeeded and failed.
 
 **Level**: L2.
 
-- [ ] T172 [P] [US8] Write `tests/Feature/StorePages/PageDraftTest.php`: saving changes only `draft_sections` (AC1); each section type rejects a missing required field, over-length text, unknown type and > 20 sections with errors keyed `sections.N.props.field` (AC3); `product_grid` accepted and `text` rejected; `cta_label` without `cta_href` (and the reverse) rejected; `product_ids`/`image_key` of another store rejected; markup stored as plain text and returned unchanged for escaping (AC4)
-- [ ] T173 [P] [US8] Write `tests/Feature/StorePages/PublishPageTest.php`: publish copies draft to published, sets `published_at`, dispatches revalidation for this store only (AC2)
-- [ ] T174 [P] [US8] Write `tests/Feature/Stores/StoreThemeTest.php`: `primary_color` not `#RRGGBB` or font not in `config('commerce.fonts')` (set in the test; the list comes from `COMMERCE_FONTS`) `422`; valid theme saved and revalidated (AC5, FR-019)
-- [ ] T175 [US8] Implement `app/Domain/StorePages/SectionSchemas.php`: validation rules per type exactly as `data-model.md` §StorePage section table (`StorePage.draft_sections`), plus the tenant check for ids
-- [ ] T176 [US8] Implement `app/Http/Requests/Vendor/SavePageDraftRequest.php`, `app/Domain/StorePages/Actions/{SavePageDraft,PublishPage}.php`, `app/Http/Resources/StorePageResource.php` and `app/Http/Controllers/Api/Vendor/PageController.php` so T172–T173 pass
-- [ ] T177 [US8] Add `theme` to `app/Http/Requests/Vendor/UpdateStoreRequest.php` (`data-model.md` `Store.theme`) and revalidate on change, so T174 passes
+- [X] T172 [P] [US8] Write `tests/Feature/StorePages/PageDraftTest.php`: saving changes only the draft (AC1); each section type rejects a missing required field and over-length text with errors keyed `sections.N.props.field`, and unknown types and > 20 sections are refused (AC3); `product_grid` accepted and `text` rejected; `cta_label` without `cta_href` (and the reverse) rejected; new picks of another store rejected, old picks that were deleted kept; `409 PAGE_CHANGED` for an older `draft_version_seen`; markup stored as plain text and returned unchanged for escaping (AC4)
+- [X] T173 [P] [US8] Write `tests/Feature/StorePages/PublishPageTest.php`: publish copies draft to published, sets `published_at`, dispatches revalidation for this store only (AC2); an empty draft and an older version are refused, and a draft that is already public changes nothing
+- [X] T174 [P] [US8] In `tests/Feature/Stores/VendorStoreTest.php` (US-PAGE-02): `primary_color` not `#RRGGBB` or font not in `config('commerce.fonts')` (the list comes from `COMMERCE_FONTS`) `422`; valid theme saved and revalidated (AC5, FR-019)
+- [X] T175 [US8] Implement `app/Domain/StorePages/Support/SectionSchemas.php`: the stored form and the validation rules per type exactly as `data-model.md` §StorePage section table (`StorePage.draft_sections`); the tenant check for ids is `app/Domain/StorePages/Queries/FindRefusedPicks.php`
+- [X] T176 [US8] Implement `app/Http/Requests/Vendor/{SavePageDraftRequest,PublishPageRequest}.php`, `app/Domain/StorePages/Actions/{SavePageDraft,PublishPage}.php`, `app/Http/Resources/VendorPageResource.php` and `app/Http/Controllers/Api/Vendor/PageController.php` so T172–T173 pass
+- [X] T177 [US8] Add `theme` to `app/Http/Requests/Vendor/UpdateStoreRequest.php` (`data-model.md` `Store.theme`) and revalidate on change, so T174 passes
 
 ---
 
