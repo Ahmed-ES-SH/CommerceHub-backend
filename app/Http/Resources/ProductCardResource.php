@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Catalog\Models\ProductVariant;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -17,8 +18,6 @@ class ProductCardResource extends JsonResource
     {
         $cheapestVariant = $this->variants->sortBy('price_cents')->first();
         $defaultVariant = $this->variants->first(fn (ProductVariant $variant): bool => $variant->available() > 0);
-        $image = $this->images->first();
-        $imageData = $image === null ? null : ProductImageResource::make($image)->resolve($request);
 
         return [
             'id' => $this->id,
@@ -26,12 +25,7 @@ class ProductCardResource extends JsonResource
             'name' => $this->name,
             'price_from_cents' => $cheapestVariant?->price_cents,
             'compare_at_from_cents' => $cheapestVariant?->compare_at_price_cents,
-            'image' => $imageData === null ? null : [
-                'urls' => $imageData['urls'],
-                'width' => $imageData['width'],
-                'height' => $imageData['height'],
-                'alt_text' => $imageData['alt_text'],
-            ],
+            'image' => self::image($this->images->first(), $request),
             'store' => [
                 'slug' => $this->store->slug,
                 'name' => $this->store->name,
@@ -39,6 +33,27 @@ class ProductCardResource extends JsonResource
             ],
             'default_variant_id' => $defaultVariant?->id,
             'has_options' => $this->variants->count() > 1,
+        ];
+    }
+
+    /**
+     * The photo of a product as a card shows it.
+     *
+     * @return array{urls: object, width: int, height: int, alt_text: ?string}|null
+     */
+    public static function image(?ProductImage $image, Request $request): ?array
+    {
+        if ($image === null) {
+            return null;
+        }
+
+        $photo = ProductImageResource::make($image)->resolve($request);
+
+        return [
+            'urls' => $photo['urls'],
+            'width' => $photo['width'],
+            'height' => $photo['height'],
+            'alt_text' => $photo['alt_text'],
         ];
     }
 }
