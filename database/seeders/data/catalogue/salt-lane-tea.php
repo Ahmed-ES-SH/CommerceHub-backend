@@ -125,4 +125,46 @@ return [
             ],
         ],
     ],
+    'page' => [
+        [
+            'type' => 'featured_products',
+            'props' => [
+                'heading' => 'On the counter',
+                'product_slugs' => ['sencha-100-g-tin', 'jasmine-pearls', 'cast-iron-teapot'],
+            ],
+        ],
+        [
+            'type' => 'product_grid',
+            'props' => [
+                'heading' => 'The whole tea shelf',
+                'lede' => 'Teas, teapots and a few cups to drink from.',
+                'show_filter' => true,
+            ],
+        ],
+        [
+            'type' => 'hero',
+            'props' => [
+                'heading' => 'Loose leaf, weighed by hand',
+                'subheading' => 'Green and black teas from six small gardens, packed in tins and pouches the week they arrive.',
+            ],
+        ],
+        [
+            'type' => 'text_image',
+            'props' => [
+                'heading' => 'Brew it slowly',
+                'body' => implode("\n\n", [
+                    'Every tea we sell comes with its own brewing note: how hot, how long and how many times the leaves will take water again. Most of our greens are good for three pots.',
+                    "We buy small lots from gardens we know by name, so the list changes with the seasons. When a tea runs out, it is gone until next year's picking.",
+                ]),
+            ],
+        ],
+        [
+            'type' => 'newsletter_cta',
+            'props' => [
+                'heading' => 'First flush, first to know',
+                'body' => 'A note each season when the new harvest lands. Brewing tips included.',
+                'button_label' => 'Join the list',
+            ],
+        ],
+    ],
 ];

@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\Public\VariantAvailabilityController;
 use App\Http\Controllers\Api\Vendor\BalanceController;
 use App\Http\Controllers\Api\Vendor\InventoryMovementController;
 use App\Http\Controllers\Api\Vendor\OrderController as VendorOrderController;
+use App\Http\Controllers\Api\Vendor\PageController;
 use App\Http\Controllers\Api\Vendor\ProductController;
 use App\Http\Controllers\Api\Vendor\ProductImageController;
 use App\Http\Controllers\Api\Vendor\ProductOptionRenameController;
@@ -65,6 +66,7 @@ Route::middleware('bff')->name('public.')->group(function () {
     Route::get('home', HomeController::class)->name('home');
     Route::get('stores', StoreDirectoryController::class)->name('stores.index');
     Route::get('stores/{slug}', [StorefrontController::class, 'show'])->name('stores.show');
+    Route::get('stores/{slug}/page-data', [StorefrontController::class, 'pageData'])->name('stores.page-data');
     Route::get('stores/{slug}/products', [StorefrontController::class, 'products'])->name('stores.products.index');
     Route::get('stores/{slug}/products/{productSlug}', ProductPageController::class)->name('stores.products.show');
     Route::get('categories', CategoryTreeController::class)->name('categories.index');
@@ -110,6 +112,9 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
             Route::delete('store/logo', [StoreLogoController::class, 'destroy'])->name('store.logo.destroy');
             Route::post('store/resubmit', [VendorStoreController::class, 'resubmit'])->name('store.resubmit');
 
+            Route::put('page/draft', [PageController::class, 'updateDraft'])->name('page.draft.update');
+            Route::post('page/publish', [PageController::class, 'publish'])->name('page.publish');
+
             Route::post('products', [ProductController::class, 'store'])->name('products.store');
             Route::patch('products/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('products.update');
             Route::delete('products/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('products.destroy');
@@ -130,6 +135,7 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         });
         Route::delete('store', [VendorStoreController::class, 'destroy'])->name('store.destroy');
         Route::get('store/history', [VendorStoreController::class, 'history'])->name('store.history');
+        Route::get('page', [PageController::class, 'show'])->name('page.show');
         Route::get('balance', [BalanceController::class, 'balance'])->name('balance');
         Route::get('ledger', [BalanceController::class, 'ledger'])->name('ledger');
         Route::get('payouts', [BalanceController::class, 'payouts'])->name('payouts');

@@ -147,4 +147,45 @@ return [
             ],
         ],
     ],
+    'page' => [
+        [
+            'type' => 'featured_products',
+            'props' => [
+                'heading' => 'On the needles this month',
+                'product_slugs' => ['merino-hoodie', 'lambswool-scarf', 'ribbed-wool-beanie'],
+            ],
+        ],
+        [
+            'type' => 'product_grid',
+            'props' => [
+                'heading' => 'Everything we knit',
+                'show_filter' => true,
+            ],
+        ],
+        [
+            'type' => 'hero',
+            'props' => [
+                'heading' => 'Wool that outlasts the winter',
+                'subheading' => 'Merino and lambswool knitwear, made in runs of forty on two old machines in a mill town by the sea.',
+            ],
+        ],
+        [
+            'type' => 'text_image',
+            'props' => [
+                'heading' => 'Small runs, on purpose',
+                'body' => implode("\n\n", [
+                    'We started Northwind with one second-hand knitting machine and a box of undyed merino. Four years on we have two machines and still knit every piece to order in small batches.',
+                    'Small runs mean less waste and the odd colour that never comes back. If you miss one, write to us and we will tell you when the next batch is on the needles.',
+                ]),
+            ],
+        ],
+        [
+            'type' => 'newsletter_cta',
+            'props' => [
+                'heading' => 'Hear when a batch is ready',
+                'body' => 'One short email when new colours come off the machine. No more than twice a month.',
+                'button_label' => 'Sign me up',
+            ],
+        ],
+    ],
 ];

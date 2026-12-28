@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\Cart\Models\CartItem;
+use App\Domain\Catalog\Models\Category;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
@@ -232,6 +233,37 @@ function deliverStripeEvent(string $type, string $eventId, array $stripeObject):
     ], content: $payload)->assertOk();
 
     return PaymentEvent::query()->where('stripe_event_id', $eventId)->sole();
+}
+
+/**
+ * A landing page section as it is stored.
+ *
+ * @param  array<string, mixed>  $props
+ * @return array{id: string, type: string, props: array<string, mixed>}
+ */
+function pageSection(string $type, array $props): array
+{
+    return ['id' => (string) Str::uuid(), 'type' => $type, 'props' => $props];
+}
+
+/**
+ * Adds many active products in one statement, without variants or photos.
+ *
+ * @return list<int> their ids, oldest first
+ */
+function insertActiveProducts(Store $store, int $count): array
+{
+    $categoryId = Category::factory()->subcategory()->create()->id;
+
+    DB::table('products')->insert(array_map(fn (int $number): array => [
+        'store_id' => $store->id,
+        'category_id' => $categoryId,
+        'name' => "Bulk product {$number}",
+        'slug' => "bulk-product-{$number}",
+        'status' => 'active',
+    ], range(1, $count)));
+
+    return $store->products()->orderBy('id')->pluck('id')->all();
 }
 
 /**

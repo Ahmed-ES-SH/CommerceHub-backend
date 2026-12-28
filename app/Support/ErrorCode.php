@@ -26,6 +26,7 @@ enum ErrorCode: string
     case StockChanged = 'STOCK_CHANGED';
     case ProductBusy = 'PRODUCT_BUSY';
     case PayoutsChanged = 'PAYOUTS_CHANGED';
+    case PageChanged = 'PAGE_CHANGED';
     case InsufficientBalance = 'INSUFFICIENT_BALANCE';
     case ValidationFailed = 'VALIDATION_FAILED';
     case CodeInvalid = 'CODE_INVALID';
@@ -47,7 +48,7 @@ enum ErrorCode: string
             self::NotFound, self::StoreUnavailable => 404,
             self::OrderAlreadyPaid, self::OrderNotCancellable, self::IllegalTransition, self::StoreChanged,
             self::CategoryInUse, self::StoreHasHistory, self::ProductInOrders, self::StockChanged,
-            self::ProductBusy, self::PayoutsChanged => 409,
+            self::ProductBusy, self::PayoutsChanged, self::PageChanged => 409,
             self::ValidationFailed, self::CodeInvalid, self::CodeExpired, self::InsufficientStock, self::InsufficientBalance, self::CartEmpty, self::CouponInvalid,
             self::CouponAlreadyUsed, self::StoreAlreadyExists => 422,
             self::TooManyRequests, self::ResubmitLimitReached => 429,

@@ -490,9 +490,184 @@ suspended store can't cancel (`403 STORE_NOT_WRITABLE`): the customer or an admi
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/vendor/page` | — | `{ draft_sections, published_sections, schema_version, published_at }` | — | US-PAGE-01 |
-| `PUT /api/vendor/page/draft` | `{ sections: [{ id, type, props }] }` (≤ 20, validated per type, see data-model) | same | `422` per-section errors keyed `sections.N.props.field` | US-PAGE-01 AC2, AC4 |
-| `POST /api/vendor/page/publish` | — | same (published = draft) | — | US-PAGE-01 AC3 |
+| `GET /api/vendor/page` | — | `VendorPage` and `goods` (below) | — | US-PAGE-01 |
+| `PUT /api/vendor/page/draft` | `{ store_id?, draft_version_seen, sections: [{ id, type, props }] }` (below) | `VendorPage` | `422`, `403 STORE_NOT_WRITABLE`, `409 STORE_CHANGED`, `409 PAGE_CHANGED` | US-PAGE-01 AC2, AC4 |
+| `POST /api/vendor/page/publish` | `{ store_id?, draft_version_seen }` (below) | `VendorPage` | `422`, `403 STORE_NOT_WRITABLE`, `409 STORE_CHANGED`, `409 PAGE_CHANGED` | US-PAGE-01 AC3 |
+
+Every endpoint above also answers `401 UNAUTHENTICATED` without a valid token, `403 FORBIDDEN` to a
+user without a store and `429 TOO_MANY_REQUESTS`. A suspended store reads its page but can't save or
+publish it. A pending or rejected store saves and publishes. The demo seller changes the demo store's
+page.
+
+**`VendorPage`**
+
+| Field | Type | Content |
+|---|---|---|
+| `draft_sections` | section[] | The draft, in the stored form (data-model.md §StorePage) |
+| `published_sections` | section[] | What shoppers see, in the stored form |
+| `schema_version` | integer | `1` |
+| `published_at` | string \| null | When the page was last published; `null` if never |
+| `draft_version` | integer | Starts at 1 and grows by 1 with each change to the draft. Publishing doesn't change it |
+| `draft_saved_at` | string \| null | When the draft was last saved. A new store's default page is saved and published when the store is created |
+
+A store without a page row gets an empty page that was never published: both section lists `[]`,
+`schema_version` 1, `published_at` `null`, `draft_version` 1, `draft_saved_at` `null`. Reading creates
+no row.
+
+### The goods
+
+`GET /api/vendor/page` answers `VendorPage` with `goods`, what the builder's fields and previews show.
+The two writes answer without it.
+
+A **pick** is a product id in `featured_products.product_ids`, a category id in
+`categories_grid.category_ids`, or a photo's key in `hero.image_key` or `text_image.image_key`. The
+picks of both the draft and the published page count, because "Discard changes" brings the published
+page back. A pick that was deleted appears in none of the lists.
+
+| `goods` field | Type | Content |
+|---|---|---|
+| `products` | `ProductCard[]` ([public.md](public.md)) | Active products, newest first (`id`, highest first): the newest 200, and every picked active product, even if it is older than those 200 |
+| `categories` | `{ id: integer, slug: string, name: string, name_ar: string, product_ids: integer[] }[]` | The categories of the products in `products`, in the order of the platform's category tree |
+| `photos` | `{ image_key: string, urls, width: integer, height: integer, alt_text: string \| null, product_id: integer, product_name: string }[]` | Product photos (below) |
+| `hidden_products` | `{ id: integer, name: string, status: "draft" \| "archived", image }[]` | Picked products that still exist in this store but aren't active, by `id`, highest first. `image` as in `ProductCard` |
+| `unused_categories` | `{ id: integer, slug: string, name: string, name_ar: string }[]` | Picked categories that exist but aren't in `categories` (no product in `products` is in it, or it is inactive), in the order of the category tree |
+
+- **`categories`** is built only from the products in `products`, so a count always matches what the
+  filter shows. A category that is inactive, or whose parent is, is left out. `product_ids` is in the
+  order of `products`. The tree's order is that of `GET /api/categories`: parents, then each parent's
+  children, both by `sort_order`, then `name`.
+- **`photos`** holds every photo of the products in `products`, and every photo that the draft or the
+  published page uses, whatever the status of its product: a photo shows as long as it exists.
+  `image_key` is the product image's object key, the value a section stores in `image_key`. `urls` is
+  as on `Image`. Order: the order of `products`, then the photo's `sort_order`, then `id`. The photos
+  of products that aren't in `products` come last: newer product first, then `sort_order`, then `id`.
+
+The number of queries doesn't grow with the number of products, categories or sections.
+
+```json
+{
+  "data": {
+    "draft_sections": [
+      { "id": "0b7c1e0a-4d2f-4c7e-9a1b-2f3c4d5e6f70", "type": "hero",
+        "props": { "heading": "Acme", "subheading": "Cups made by hand.",
+                   "image_key": "products/3/5f0d6c1e-8a2b-4f3d-9c4e-1a2b3c4d5e6f" } },
+      { "id": "1c8d2f1b-5e30-4d8f-8b2c-3a4d5e6f7081", "type": "featured_products",
+        "props": { "heading": "Our favourites", "product_ids": [41, 27] } },
+      { "id": "2d9e302c-6f41-4e90-9c3d-4b5e6f708192", "type": "categories_grid",
+        "props": { "category_ids": [12, 15] } },
+      { "id": "3eaf413d-7052-4fa1-ad4e-5c6f708192a3", "type": "text_image",
+        "props": { "body": "Fired in our own kiln.",
+                   "image_key": "products/3/7a1e8b2c-9d3f-4a5b-8c6d-2e3f4a5b6c7d",
+                   "image_side": "left" } },
+      { "id": "4fb0524e-8163-40b2-be5f-6d708192a3b4", "type": "product_grid",
+        "props": { "heading": "All products", "show_filter": true } }
+    ],
+    "published_sections": [
+      { "id": "0b7c1e0a-4d2f-4c7e-9a1b-2f3c4d5e6f70", "type": "hero",
+        "props": { "heading": "Acme", "subheading": "Cups made by hand." } },
+      { "id": "4fb0524e-8163-40b2-be5f-6d708192a3b4", "type": "product_grid",
+        "props": { "heading": "All products", "show_filter": true } }
+    ],
+    "schema_version": 1,
+    "published_at": "2026-12-20T09:00:00+00:00",
+    "draft_version": 4,
+    "draft_saved_at": "2026-12-27T14:30:00+00:00",
+    "goods": {
+      "products": [
+        { "id": 41, "slug": "blue-mug", "name": "Blue mug", "price_from_cents": 1800,
+          "compare_at_from_cents": null,
+          "image": { "urls": { "400": "...", "800": "...", "1600": "..." },
+                     "width": 1200, "height": 900, "alt_text": "A blue mug" },
+          "store": { "slug": "acme", "name": "Acme", "theme": {} },
+          "default_variant_id": 90, "has_options": false },
+        { "id": 38, "slug": "white-mug", "name": "White mug", "price_from_cents": 1600,
+          "compare_at_from_cents": null, "image": null,
+          "store": { "slug": "acme", "name": "Acme", "theme": {} },
+          "default_variant_id": null, "has_options": false }
+      ],
+      "categories": [
+        { "id": 12, "slug": "mugs", "name": "Mugs", "name_ar": "أكواب", "product_ids": [41, 38] }
+      ],
+      "photos": [
+        { "image_key": "products/3/5f0d6c1e-8a2b-4f3d-9c4e-1a2b3c4d5e6f",
+          "urls": { "400": "...", "800": "...", "1600": "..." }, "width": 1200, "height": 900,
+          "alt_text": "A blue mug", "product_id": 41, "product_name": "Blue mug" },
+        { "image_key": "products/3/7a1e8b2c-9d3f-4a5b-8c6d-2e3f4a5b6c7d",
+          "urls": { "400": "...", "800": "...", "1600": "..." }, "width": 900, "height": 900,
+          "alt_text": null, "product_id": 27, "product_name": "Old teapot" }
+      ],
+      "hidden_products": [
+        { "id": 27, "name": "Old teapot", "status": "archived",
+          "image": { "urls": { "400": "...", "800": "...", "1600": "..." },
+                     "width": 900, "height": 900, "alt_text": null } }
+      ],
+      "unused_categories": [
+        { "id": 15, "slug": "bowls", "name": "Bowls", "name_ar": "أوعية" }
+      ]
+    }
+  }
+}
+```
+
+### Writing the page
+
+**The store a change is meant for.** Both writes take an optional `store_id`, the `id` of the store
+the page shows. It works as on the product writes (§Catalog): another value answers
+`409 STORE_CHANGED`. A suspended store gets `403 STORE_NOT_WRITABLE`.
+
+**`draft_version_seen`** is a required integer in both writes: the `draft_version` the page last read
+or was answered with. A missing or non-integer value answers `422` on `draft_version_seen`. This and
+every id of a pick are JSON numbers: `"4"` is refused.
+
+### Saving the draft
+
+`PUT /api/vendor/page/draft` replaces the whole draft. The public page doesn't change.
+
+`sections` must be sent. It is a list of at most 20 sections and may be `[]`. The section types,
+their fields, limits and picks are in data-model.md §StorePage. The draft is saved in the stored form
+there: texts trimmed, an optional field that is missing, `null` or blank left out of `props` (never
+`null`), `show_filter` always present, ids as integers.
+
+**Error keys** of `422 VALIDATION_FAILED`. `N` is the section's position in `sections` and `M` the
+position in a list, both from 0.
+
+| Key | When |
+|---|---|
+| `sections` | Missing, not a list, or more than 20 sections |
+| `sections.N.id` | Not a UUID, or used twice in the page |
+| `sections.N.type` | Missing or unknown |
+| `sections.N.props.field` | A field breaks its rule, such as `sections.0.props.heading` or `sections.2.props.items.0.answer`. A button with only one of `cta_label` and `cta_href` is reported on the missing one |
+| `sections.N.props.product_ids.M`, `sections.N.props.category_ids.M`, `sections.N.props.image_key` | A pick isn't allowed; for an id, also when it isn't a positive integer or is listed twice |
+
+Another store's product or photo and one that doesn't exist get the same key and the same message.
+They answer `422`, not `404`, because they are values in the body.
+
+**Order of checks.** The shape rules (everything except the picks) run first. Then, in one
+transaction:
+
+1. The page's row is created if it is missing, and locked.
+2. If the sent sections, in the stored form, equal the stored draft: `200`, nothing changes, whatever
+   `draft_version_seen` is. So sending a request again is safe. The comparison ignores the order of
+   the keys in an object, and is strict about types and about the order of sections and list items.
+3. `draft_version_seen` differs from `draft_version`: `409 PAGE_CHANGED`, nothing changes.
+4. The picks are checked against the locked row: `422`.
+5. The draft is saved, `draft_version` grows by 1 and `draft_saved_at` is set to now.
+
+`PAGE_CHANGED` has no `details`.
+
+### Publishing
+
+`POST /api/vendor/page/publish` copies the draft to the published page. It locks the row first. A
+store without a row has `draft_version` 1 and an empty draft, and gets no row.
+
+1. `draft_version_seen` differs from `draft_version`: `409 PAGE_CHANGED`, nothing changes.
+2. The draft is empty: `422 VALIDATION_FAILED` on `sections`.
+3. The page was published before and the draft equals the published page: `200`, nothing changes,
+   `published_at` stays and no refresh is queued.
+4. Otherwise the draft becomes the published page, `published_at` is set to now and the refresh of
+   this store's public pages is queued after commit. `draft_version` doesn't change.
+
+Publishing replaces the old version for good.
 
 ## Newsletter subscribers (P1)
 

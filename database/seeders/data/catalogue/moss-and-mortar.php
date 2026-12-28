@@ -118,4 +118,45 @@ return [
             ],
         ],
     ],
+    'page' => [
+        [
+            'type' => 'featured_products',
+            'props' => [
+                'heading' => 'Easy to keep alive',
+                'product_slugs' => ['pothos-in-a-clay-pot', 'snake-plant-30-cm', 'golden-barrel-cactus'],
+            ],
+        ],
+        [
+            'type' => 'product_grid',
+            'props' => [
+                'heading' => 'Plants and tools',
+                'show_filter' => true,
+            ],
+        ],
+        [
+            'type' => 'hero',
+            'props' => [
+                'heading' => 'Plants that come home potted',
+                'subheading' => 'Houseplants grown in our greenhouse and potted in clay we throw ourselves, ready for your windowsill.',
+            ],
+        ],
+        [
+            'type' => 'text_image',
+            'props' => [
+                'heading' => 'From greenhouse to windowsill',
+                'body' => implode("\n\n", [
+                    'Every plant is grown on in our greenhouse for at least a season before it is potted. Each pot is thrown, fired and left unglazed outside so the clay can breathe.',
+                    'Each order comes with a care card for that plant: light, water and what to do when the leaves start to droop.',
+                ]),
+            ],
+        ],
+        [
+            'type' => 'newsletter_cta',
+            'props' => [
+                'heading' => 'Seasonal care notes',
+                'body' => 'Four emails a year on what your plants need as the light changes.',
+                'button_label' => 'Get the notes',
+            ],
+        ],
+    ],
 ];

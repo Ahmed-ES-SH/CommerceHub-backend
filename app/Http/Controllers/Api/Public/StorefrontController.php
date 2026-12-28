@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api\Public;
 
 use App\Domain\Catalog\Queries\FindPublicStore;
 use App\Domain\Catalog\Queries\StoreProducts;
+use App\Domain\StorePages\Queries\LoadPageGoods;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Public\StoreProductsRequest;
+use App\Http\Resources\PageGoodsResource;
 use App\Http\Resources\ProductCardResource;
 use App\Http\Resources\StorefrontResource;
 use Dedoc\Scramble\Attributes\Group;
@@ -19,6 +21,11 @@ class StorefrontController extends Controller
         $store = $findPublicStore->handle($slug)->loadPublicProductCount();
 
         return new StorefrontResource($store->load('page'));
+    }
+
+    public function pageData(string $slug, FindPublicStore $findPublicStore, LoadPageGoods $loadPageGoods): PageGoodsResource
+    {
+        return new PageGoodsResource($loadPageGoods->forShoppers($findPublicStore->handle($slug)));
     }
 
     public function products(StoreProductsRequest $request, string $slug, FindPublicStore $findPublicStore, StoreProducts $storeProducts): AnonymousResourceCollection

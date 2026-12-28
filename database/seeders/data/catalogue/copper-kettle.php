@@ -144,4 +144,83 @@ return [
             ],
         ],
     ],
+    'page' => [
+        [
+            'type' => 'categories_grid',
+            'props' => [
+                'heading' => 'What we make',
+                'category_slugs' => ['mugs-and-cups', 'bowls-and-plates', 'home-decor'],
+            ],
+        ],
+        [
+            'type' => 'product_grid',
+            'props' => [
+                'heading' => 'The whole shelf',
+                'lede' => 'Everything we have in stock, from espresso cups to serving bowls.',
+                'show_filter' => true,
+            ],
+        ],
+        [
+            'type' => 'banner',
+            'props' => [
+                'text' => 'Small glaze flaw, lower price. Our seconds mugs are on the shelf.',
+                'cta_label' => 'See the seconds',
+                'cta_href' => '/s/copper-kettle/products/seconds-mug',
+            ],
+        ],
+        [
+            'type' => 'hero',
+            'props' => [
+                'heading' => 'Made on the wheel, fired twice',
+                'subheading' => 'Mugs, bowls and plates thrown by hand in a two-person studio. No two pieces come out of the kiln quite alike.',
+            ],
+        ],
+        [
+            'type' => 'text_image',
+            'props' => [
+                'heading' => 'From clay to cup in three weeks',
+                'body' => implode("\n\n", [
+                    'Copper Kettle is Maren and Jo, a wheel each and one gas kiln we fire every Thursday.',
+                    'We throw in small batches, so a mug you buy today was clay three weeks ago.',
+                    'Each piece dries slowly and is fired once. Then we glaze it and fire it again.',
+                ]),
+            ],
+        ],
+        [
+            'type' => 'faq',
+            'props' => [
+                'heading' => 'Questions we hear a lot',
+                'items' => [
+                    [
+                        'question' => 'Can I put these in the dishwasher?',
+                        'answer' => 'Yes. Everything is dishwasher safe and made to be used every day.',
+                    ],
+                    [
+                        'question' => 'What are seconds?',
+                        'answer' => 'Pieces with a small glaze flaw. They cost less, and they still hold coffee just fine.',
+                    ],
+                    [
+                        'question' => 'Why does my mug look a little different from the photo?',
+                        'answer' => 'We throw every piece by hand, so no two come out of the kiln quite alike.',
+                    ],
+                    [
+                        'question' => 'When do new pieces arrive?',
+                        'answer' => 'We fire the kiln every Thursday. New pieces go on the shelf after that.',
+                    ],
+                    [
+                        'question' => 'How much is shipping?',
+                        'answer' => '$15.00 per order. It is free when your items come to $300.00 or more after discounts.',
+                    ],
+                ],
+            ],
+        ],
+        [
+            'type' => 'newsletter_cta',
+            'props' => [
+                'heading' => 'Hear about the next firing',
+                'body' => 'One email when a new batch comes out of the kiln. Seconds go to the list first.',
+                'button_label' => 'Sign me up',
+            ],
+        ],
+    ],
 ];
