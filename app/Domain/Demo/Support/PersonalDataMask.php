@@ -19,6 +19,17 @@ final class PersonalDataMask
     private const array VisibleAddressParts = ['city', 'country'];
 
     /**
+     * Only sample people have such an address. A newsletter subscriber is judged by the address alone,
+     * not by the account it was typed from: a visitor on a demo login may have typed a real one.
+     */
+    private const string SampleAddressEnding = '@example.com';
+
+    /**
+     * hidesSubscriber() as SQL: a `LIKE` pattern of the addresses that nobody is hidden behind.
+     */
+    public const string SampleAddressPattern = '%'.self::SampleAddressEnding;
+
+    /**
      * An order's address as the viewer may see it: the whole of it, or only the city, the country and
      * a hidden name. A demo login sees that much of a real shopper's order, and of an order placed with
      * a demo login, even its own: a visitor may have typed a real address there.
@@ -54,9 +65,23 @@ final class PersonalDataMask
      */
     public static function email(User $viewer, User $person): string
     {
-        return self::hides($viewer, $person)
-            ? mb_substr($person->email, 0, 1).self::Dots.'@'.self::Dots
-            : $person->email;
+        return self::hides($viewer, $person) ? self::hiddenEmail($person->email) : $person->email;
+    }
+
+    /**
+     * A newsletter subscriber's address as the viewer may see it.
+     */
+    public static function subscriberEmail(User $viewer, #[\SensitiveParameter] string $email): string
+    {
+        return self::hidesSubscriber($viewer, $email) ? self::hiddenEmail($email) : $email;
+    }
+
+    /**
+     * @param  string  $email  as stored: lower-cased
+     */
+    public static function hidesSubscriber(User $viewer, #[\SensitiveParameter] string $email): bool
+    {
+        return self::hidesRealPeople($viewer) && ! str_ends_with($email, self::SampleAddressEnding);
     }
 
     public static function hides(User $viewer, User $person): bool
@@ -71,6 +96,14 @@ final class PersonalDataMask
     public static function hidesRealPeople(User $viewer): bool
     {
         return in_array($viewer->demo_role, [DemoRole::Admin, DemoRole::Vendor], true);
+    }
+
+    /**
+     * The first letter and dots, for example `o•••@•••`.
+     */
+    private static function hiddenEmail(#[\SensitiveParameter] string $email): string
+    {
+        return mb_substr($email, 0, 1).self::Dots.'@'.self::Dots;
     }
 
     /**

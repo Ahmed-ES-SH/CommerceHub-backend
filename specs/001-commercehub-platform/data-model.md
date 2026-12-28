@@ -426,7 +426,8 @@ newer alert about the order is open.
 ### Hidden personal data for demo viewers (Demo)
 
 When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of everyone who is not
-`is_demo` (FR-049, PRD OQ-23). It happens in the API, never only in the page.
+`is_demo` (FR-049, PRD OQ-23); newsletter subscribers are judged by their address instead (below). It
+happens in the API, never only in the page.
 
 | Data | Sent instead |
 |---|---|
@@ -438,8 +439,10 @@ When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of 
 
 - Covers users, store owners, customers, the people in a store's status history and in an order's
   history (`actor_name`), the people who resolved alerts or recorded payouts, subscribers and the CSV
-  export (there without the unsubscribe link). A subscriber without an account counts as seeded only
-  with an `@example.com` address.
+  export.
+- A subscriber's address is visible only when it ends in `@example.com`, whatever account it was typed
+  from: a visitor on a demo login may have typed a real one. A hidden one has no unsubscribe link in
+  the CSV export.
 - An order's `ship_city` is its address's city, so it stays.
 - An order placed with one of the three demo logins keeps its address hidden too, because a visitor may
   have typed a real one. That includes the person who is signed in with that login, the demo customer
@@ -451,10 +454,12 @@ When the viewer has `demo_role` `admin` or `vendor`, resources hide the data of 
 
 ### NewsletterSubscriber (Newsletter)
 
-`UNIQUE (store_id, email)`, email lower-case (DB). Subscribe upserts (clears `unsubscribed_at`);
-unsubscribe sets `unsubscribed_at`. Active = `unsubscribed_at IS NULL`. `user_id` set when the
-subscriber was logged in. The signed link keeps working when the store is suspended or deleted: the
-signature covers the store id and email, so no row is needed to answer success.
+`UNIQUE (store_id, email)`, email lower-case (DB). Subscribing adds the row or, for someone who
+unsubscribed, clears `unsubscribed_at` and sets a new `subscribed_at`; someone already on the list
+keeps the date. Unsubscribe sets `unsubscribed_at`. Active = `unsubscribed_at IS NULL`. `user_id` set
+when the subscriber was logged in. The signed link keeps working when the store is suspended or
+deleted: the signature covers the store id and email, so no row is needed to answer success
+([contracts/public.md](contracts/public.md) §Newsletter).
 
 ### UserAddress, SandboxSession (P2)
 

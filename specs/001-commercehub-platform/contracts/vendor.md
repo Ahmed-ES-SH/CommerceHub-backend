@@ -1072,10 +1072,94 @@ Publishing replaces the old version for good.
 
 ## Newsletter subscribers (P1)
 
-| Method & path | Response | IDs |
+The people on the store's list now: they signed up ([public.md](public.md) §Newsletter) and haven't
+unsubscribed. The seller reads and exports them; CommerceHub never sends to them.
+
+| Method & path | Request | Response | Errors | IDs |
+|---|---|---|---|---|
+| `GET /api/vendor/newsletter-subscribers` | `?q=&page=&per_page=` (below) | `Subscriber[]`, paginated, with `meta.total_all`, `meta.latest_at` and `meta.hides_people` | `422` | US-NEWS-03 |
+| `GET /api/vendor/newsletter-subscribers/export` | — | `text/csv` (below) | — | US-NEWS-03 |
+
+Every endpoint above also answers `401 UNAUTHENTICATED` without a valid token, `403 FORBIDDEN` to a
+user without a store and `429 TOO_MANY_REQUESTS`.
+
+**Store status.** Both only read, so a suspended store lists and exports too.
+
+### Subscriber list
+
+An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
 |---|---|---|
-| `GET /api/vendor/newsletter-subscribers?page=` | active subscribers `{ email, subscribed_at, is_customer }` | US-NEWS-03 |
-| `GET /api/vendor/newsletter-subscribers/export` | `text/csv`: `email,subscribed_at,unsubscribe_url` | US-NEWS-03 |
+| `q` | text, at most 100 characters once trimmed | none: no search |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 100 | `10` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field.
+
+**Order.** Newest first, by `subscribed_at` and then `id`, so pages are stable.
+
+**Search.** `q` matches any part of the email, ignoring case. `%`, `_` and `\` are ordinary characters.
+
+**Answer.** `{ data: Subscriber[], links, meta }`, the usual paginator. A `Subscriber` is
+`{ id, email, subscribed_at }`. `meta.total` is the number of people who match. The fields below are
+about **all of the store's subscribers**: `q`, `page` and `per_page` don't change them.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.total_all` | integer | Everyone on the list; `0` means nobody is |
+| `meta.latest_at` | string \| null | The newest `subscribed_at`; `null` with an empty list |
+| `meta.hides_people` | boolean | Whether at least one address on the list is hidden from this viewer (below). Always `false` for a real seller |
+
+```json
+{
+  "data": [
+    { "id": 12, "email": "mona.hassan@example.com", "subscribed_at": "2026-12-28T10:11:28+00:00" },
+    { "id": 9, "email": "o•••@•••", "subscribed_at": "2026-12-26T16:05:00+00:00" }
+  ],
+  "links": { "first": "...", "last": "...", "prev": null, "next": null },
+  "meta": {
+    "current_page": 1, "last_page": 1, "per_page": 10, "total": 2,
+    "total_all": 2,
+    "latest_at": "2026-12-28T10:11:28+00:00",
+    "hides_people": true
+  }
+}
+```
+
+### The export
+
+`GET /api/vendor/newsletter-subscribers/export` answers `200` with `Content-Type: text/csv;
+charset=UTF-8`: everyone on the list, in the list's order. The error answers stay JSON.
+
+The file is built whole before it is sent, so a failure is an error answer and never half a file.
+
+| Header | Content |
+|---|---|
+| `Content-Length` | The file's size |
+| `X-Subscriber-Count` | The number of people in the file |
+| `Cache-Control` | `no-store` |
+
+The file is UTF-8 with a byte order mark and its lines end in CRLF. A field is quoted when needed, and
+a quote inside it is doubled.
+
+| Column | Content |
+|---|---|
+| `email` | The address. One that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front, so a spreadsheet doesn't read it as a formula; a hidden one too |
+| `subscribed_at` | ISO-8601 UTC, such as `2026-12-28T10:11:28Z` |
+| `unsubscribe_url` | `{FRONTEND_URL}/unsubscribe?store={id}&email=&signature=`, without a language ([public.md](public.md) §Newsletter); empty for a hidden address |
+
+```csv
+email,subscribed_at,unsubscribe_url
+mona.hassan@example.com,2026-12-28T10:11:28Z,https://shop.example/unsubscribe?store=3&email=mona.hassan%40example.com&signature=...
+o•••@•••,2026-12-26T16:05:00Z,
+```
+
+### Hidden addresses
+
+The demo seller sees only `@example.com` addresses, whatever account an address was typed from. Every
+other one is sent as its first letter and dots (`o•••@•••`), in the list and in the file, and has no
+unsubscribe link. `q` never finds a hidden one (data-model.md §Hidden personal data).
 
 ## Stats (P1)
 

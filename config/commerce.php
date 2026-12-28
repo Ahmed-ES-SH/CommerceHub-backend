@@ -111,6 +111,8 @@ return [
         'store-registration' => ['per_hour' => 5],
         'store-slug-check' => ['per_minute' => 60],
         'newsletter' => ['per_minute' => 5, 'per_hour' => 20],
+        'unsubscribe-page' => ['per_minute' => 60],
+        'unsubscribe' => ['per_hour' => 20],
         'email-code' => ['cooldown_seconds' => 30, 'per_hour' => 5, 'per_hour_per_address' => 10],
         'account-credentials' => ['per_minute' => 5, 'per_hour' => 20],
         'authenticated' => ['per_minute' => 120],
