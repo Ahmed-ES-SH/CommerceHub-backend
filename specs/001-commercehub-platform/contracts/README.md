@@ -70,7 +70,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 404 | `STORE_UNAVAILABLE` | Store exists but cannot sell (newsletter, checkout entry) |
 | 409 | `ORDER_ALREADY_PAID` | Abandon, or a checkout that replaces a pending order, raced with a completed payment; `details.order_number` is the paid order |
 | 409 | `ORDER_NOT_CANCELLABLE` | Cancel not allowed for the order's state |
-| 409 | `ILLEGAL_TRANSITION` | Store/order/fulfillment transition not allowed, or an alert already resolved |
+| 409 | `ILLEGAL_TRANSITION` | Store/order/fulfillment/featured transition not allowed (also requesting or featuring a product that isn't on sale), or an alert already resolved |
 | 409 | `STORE_CHANGED` | The store changed after the admin read it (approve, reject), or a vendor change was sent for a store that is no longer the seller's (`store_id`) |
 | 409 | `PAGE_CHANGED` | The landing page's draft was saved from another tab or device after this page read it; nothing was saved or published. Load the page again. No `details` |
 | 409 | `STORE_HAS_HISTORY` | Store with orders, payouts or ledger entries cannot be deleted |

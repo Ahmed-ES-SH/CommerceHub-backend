@@ -203,7 +203,7 @@ both too, here and in the history.
 | `POST /api/vendor/products/{id}/images` | multipart `image` (≤ 4 MB, jpeg/png/webp by content), `alt_text?`, `store_id?` | `201 Image` | `422` type/size/spoofed, or a 9th image; `404`, `409 STORE_CHANGED` | US-CAT-02 |
 | `PATCH /api/vendor/products/{id}/images/{imageId}` | `{ alt_text?, sort_order?, store_id? }` | `Image` | `422`, `404`, `409 STORE_CHANGED` | US-CAT-02 |
 | `DELETE /api/vendor/products/{id}/images/{imageId}` | `{ store_id? }` | `204` (files deleted after commit) | `404`, `409 STORE_CHANGED` | US-CAT-02 |
-| `POST /api/vendor/products/{id}/featured-nomination` (P1) | — | `VendorProduct` (`nominated`) | `409 ILLEGAL_TRANSITION` | US-FEAT-01 |
+| `POST /api/vendor/products/{id}/featured-nomination` (P1) | `{ store_id? }` (below) | `VendorProduct` (`nominated`) | `404`, `422`, `409 ILLEGAL_TRANSITION`, `409 STORE_CHANGED`, `403 STORE_NOT_WRITABLE` | US-FEAT-01 |
 | `GET /api/vendor/inventory/movements` | `?variant_id=&product_id=&on_hand_changed=&page=&per_page=` (below) | `Movement[]`, paginated, newest first | `422` | FR-IN-1 |
 
 Every write that affects public pages dispatches `RevalidateStorefront` after commit.
@@ -295,6 +295,24 @@ first one. The variants keep their status, stock, SKU and options. `status: "act
 product on sale again when it has an active variant, otherwise `422` on `status`; `status: "draft"`
 needs none. Both clear `archived_at`. A product that the earlier `DELETE` archived has only archived
 variants: reactivate one with the variant `PATCH` first.
+
+### Requesting featuring
+
+`POST /api/vendor/products/{id}/featured-nomination` asks an admin to show the product on the home
+page ([admin.md](admin.md) §Featured products). It takes the optional `store_id` above and nothing
+else. It moves `featured_status` from `none` or `rejected` to `nominated`, only for an `active`
+product in an `active` store (a sandbox store's never), saves the request's date, clears the featured
+date and the reviewer, and answers the `VendorProduct`. A request refreshes no public page.
+
+A refused request changes nothing:
+
+| Answer | When |
+|---|---|
+| `403 STORE_NOT_WRITABLE` | The store is suspended |
+| `409 STORE_CHANGED` | `store_id` isn't the seller's own store's |
+| `422 VALIDATION_FAILED` | `store_id` isn't an integer |
+| `404 NOT_FOUND` | No such product, or another store's |
+| `409 ILLEGAL_TRANSITION` | The store is `pending` or `rejected`, the product is `draft` or `archived`, or `featured_status` is already `nominated` or `approved` |
 
 ### Changing a product's stock
 

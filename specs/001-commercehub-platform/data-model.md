@@ -185,8 +185,11 @@ any other pair.
   2026-12-09). Schema v6, like v5, has a plain FK, so the database does not check the
   level; see plan.md Complexity Tracking.
 - **Featured flow**: vendor `none|rejected → nominated`; admin `nominated → approved|rejected`;
-  admin direct `any → approved`; admin `approved → none` (unfeature). Moderation revalidates
-  `featured`.
+  admin direct `none|nominated|rejected → approved`; admin `approved → none` (unfeature). Requesting,
+  approving and featuring need a product on sale (active product in an active store, the public
+  pages' rule); rejecting and unfeaturing don't. A request whose product goes off sale stays
+  `nominated` but is out of the admin's queue until it is on sale again. Approve, feature and
+  unfeature revalidate `featured`; a request and a rejection change no public page.
 
 ### ProductVariant (Catalog / Inventory)
 

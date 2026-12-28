@@ -502,9 +502,9 @@ it again.
 
 **Level**: L2.
 
-- [ ] T187 [P] [US11] Write `tests/Feature/Catalog/FeaturedModerationTest.php`: vendor `none|rejected → nominated`; admin `approve`/`reject` only from `nominated`, `feature` from any, `unfeature` from `approved`; others `409 ILLEGAL_TRANSITION` (`data-model.md` `Product.featured_status`, `Product.featured_at`); nomination queue ordered by `featured_nominated_at`; only approved appear on home (AC1); each decision dispatches `forPlatformHome()` (AC2)
-- [ ] T188 [US11] Implement `app/Domain/Catalog/Actions/{NominateProduct,ModerateFeaturedProduct}.php`
-- [ ] T189 [US11] Add `POST /api/vendor/products/{id}/featured-nomination` to `ProductController` and implement `app/Http/Controllers/Api/Admin/FeaturedController.php` (index, decision) with `app/Http/Requests/Admin/FeaturedDecisionRequest.php`, so T187 passes
+- [X] T187 [P] [US11] Write `tests/Feature/Catalog/FeaturedModerationTest.php` (with `FeaturedNominationTest.php` for the vendor's request and `AdminFeaturedProductTest.php` for the admin's lists, search and access): vendor `none|rejected → nominated`; admin `approve`/`reject` only from `nominated`, `feature` from `none|nominated|rejected`, `unfeature` from `approved`; nominating, `approve` and `feature` need a product on sale; others `409 ILLEGAL_TRANSITION` (`data-model.md` `Product.featured_status`, `Product.featured_at`); nomination queue holds only products on sale, ordered by `featured_nominated_at` then `id`; only approved appear on home (AC1); `approve`, `feature` and `unfeature` dispatch `forPlatformHome()`, nominating and `reject` don't (AC2)
+- [X] T188 [US11] Implement `app/Domain/Catalog/Actions/{NominateProduct,ModerateFeaturedProduct}.php`
+- [X] T189 [US11] Add `POST /api/vendor/products/{id}/featured-nomination` to `ProductController` and implement `app/Http/Controllers/Api/Admin/FeaturedController.php` (index, decision) with `app/Http/Requests/Admin/FeaturedDecisionRequest.php`, plus the admin product search `GET /api/admin/products` in `app/Http/Controllers/Api/Admin/ProductController.php` with `app/Http/Requests/Admin/ProductIndexRequest.php`, so T187 passes
 
 ---
 
@@ -559,7 +559,7 @@ vendor cannot see the list.
 
 **Purpose**: complete isolation proof, OpenAPI hand-off, housekeeping and final validation.
 
-- [ ] T203 [P] Extend `tests/Feature/Isolation/VendorIsolationTest.php` with coupons, page drafts (ids in sections), newsletter subscribers and export, featured nomination of another store's product, and a vendor calling admin alerts (SC-007)
+- [ ] T203 [P] Extend `tests/Feature/Isolation/VendorIsolationTest.php` with coupons, page drafts (ids in sections), newsletter subscribers and export, featured nomination of another store's product, and a vendor calling admin alerts (SC-007). The featured part is covered by `tests/Feature/Catalog/FeaturedNominationTest.php`
 - [ ] T204 [P] Write `tests/Feature/OpenApiDocumentTest.php`: `/docs/api.json` is served outside production, lists every route group, and is `404` in production (NFR-OPS-6, research R14)
 - [ ] T205 [P] Implement `app/Console/Commands/PruneOrphanUploads.php` (`uploads:prune-orphans`, optional): delete `r2` objects older than 1 day with no `ProductImage`/`Store` row; schedule daily (NFR-DATA-6)
 - [ ] T206 [P] Update `../docs/CommerceHub-Project-Spec-v3.md` §14.2 to the approved `backend/` + `frontend/` layout (L0; research open item)

@@ -272,6 +272,23 @@ function insertActiveProducts(Store $store, int $count): array
 }
 
 /**
+ * The product's featuring as the database holds it now.
+ *
+ * @return array{status: string, nominated_at: ?string, featured_at: ?string, reviewer: ?int}
+ */
+function featuredColumns(Product $product): array
+{
+    $saved = Product::query()->findOrFail($product->id);
+
+    return [
+        'status' => $saved->featured_status->value,
+        'nominated_at' => $saved->featured_nominated_at?->toDateTimeString(),
+        'featured_at' => $saved->featured_at?->toDateTimeString(),
+        'reviewer' => $saved->featured_reviewed_by,
+    ];
+}
+
+/**
  * Delivers a Checkout Session event of the order's own session.
  *
  * @param  array<string, mixed>  $sessionChanges  overrides of the Checkout Session in the payload

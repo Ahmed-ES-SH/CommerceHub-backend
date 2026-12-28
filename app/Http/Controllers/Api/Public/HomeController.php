@@ -18,8 +18,8 @@ class HomeController extends Controller
     public function __invoke(Request $request): array
     {
         $featured = Product::query()->publiclyListed()->withCardRelations()
-            ->where('featured_status', FeaturedStatus::Approved)->whereNotNull('featured_at')
-            ->orderByDesc('featured_at')->limit(12)->get();
+            ->featuredNewestFirst()->whereNotNull('featured_at')
+            ->limit(12)->get();
         $stores = Store::query()->sellable()
             ->withPublicProductCount()
             ->orderByDesc('id')->limit(12)->get();

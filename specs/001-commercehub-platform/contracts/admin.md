@@ -252,8 +252,130 @@ Both refusals save nothing and carry `details`, the store's numbers as they are 
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/admin/featured?status=nominated` | — | products with store, ordered by `featured_nominated_at` | — | US-FEAT-01 |
-| `POST /api/admin/products/{id}/featured` | `{ decision: approve \| reject \| feature \| unfeature }` | product | `409 ILLEGAL_TRANSITION` | US-FEAT-01 |
+| `GET /api/admin/featured` | — | `data.nominated` and `data.featured` (`AdminFeaturedProduct[]`), with `meta.nominated_total` (below) | — | US-FEAT-01 |
+| `GET /api/admin/products` | `?q=&page=&per_page=` (below) | `AdminFeaturedProduct[]`, paginated | `422` | US-FEAT-01 |
+| `POST /api/admin/products/{id}/featured` | `{ decision: approve \| reject \| feature \| unfeature }` | `AdminFeaturedProduct` | `404`, `409 ILLEGAL_TRANSITION`, `422`, `403 DEMO_READ_ONLY` | US-FEAT-01 |
+
+Every endpoint above also answers `401 UNAUTHENTICATED` to a guest, `403 FORBIDDEN` to anyone who is
+not a platform admin and `429 TOO_MANY_REQUESTS`. The demo admin reads both `GET`s; the `POST`
+answers `403 DEMO_READ_ONLY`.
+
+A product is **on sale** when it is `active` and its store is `active`: the rule of the public pages,
+so a sandbox store's products are never on sale. Stock doesn't matter.
+
+### Featured lists
+
+`GET /api/admin/featured` takes no parameters and answers
+`{ data: { nominated, featured }, meta: { nominated_total } }`, without `links`. The number of queries
+doesn't grow with the number of products.
+
+| Field | Type | Content |
+|---|---|---|
+| `data.nominated` | `AdminFeaturedProduct[]` | The 20 oldest requests (`nominated`) whose product is on sale, by `featured_nominated_at`, then `id`, lowest first; `[]` without one |
+| `data.featured` | `AdminFeaturedProduct[]` | All `approved` products, those off sale too, by `featured_at`, then `id`, newest first; `[]` without one |
+| `meta.nominated_total` | integer | All requests whose product is on sale, those past the 20 too |
+
+A request whose product goes off sale leaves `data.nominated` and `meta.nominated_total`. It stays
+`nominated` and comes back when the product is on sale again. A featured product that goes off sale
+stays in `data.featured`, leaves the home page, and returns there with its old `featured_at`.
+
+### Product search
+
+`GET /api/admin/products` finds products on sale by name, whatever their `featured_status`. An empty
+parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `q` | text, 2 to 100 characters once trimmed | required |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 50 | `20` |
+
+Any other value, and a missing `q`, answers `422 VALIDATION_FAILED` on that field.
+
+**Match and order.** As in `GET /api/search`: `q` matches any part of the product's name, ignoring
+case, and `%`, `_` and `\` are ordinary characters. The closest names come first (trigram
+similarity), then `id`, lowest first.
+
+**Answer.** `{ data: AdminFeaturedProduct[], links, meta }`, the usual paginator. A page past the last
+one has an empty `data`. `meta.total` is the number of products that match.
+
+### Deciding
+
+`POST /api/admin/products/{id}/featured` takes `decision` (required) and answers
+`{ data: AdminFeaturedProduct }`, the product as it is now.
+
+| `decision` | From `featured_status` | To | Needs a product on sale |
+|---|---|---|---|
+| `approve` | `nominated` | `approved` | Yes |
+| `reject` | `nominated` | `rejected` | No |
+| `feature` | `none`, `nominated`, `rejected` | `approved` | Yes |
+| `unfeature` | `approved` | `none` | No |
+
+Any other status, and `approve` or `feature` on a product that isn't on sale, answers
+`409 ILLEGAL_TRANSITION` and changes nothing. So featuring a featured product again is `409`: it can't
+jump to the top. The check runs on the locked product row, so a product archived after the admin read
+it is refused. An unknown `{id}` is `404 NOT_FOUND`; a missing or other `decision` is
+`422 VALIDATION_FAILED` on `decision`.
+
+**Saved.** The admin as reviewer. `approve` and `feature` set `featured_at`; `reject` and `unfeature`
+clear it. `featured_nominated_at` stays until the seller's next request
+([vendor.md](vendor.md) §Requesting featuring).
+
+**Refresh.** `approve`, `feature` and `unfeature` refresh the home page after the save. `reject`
+changes no public page and refreshes nothing.
+
+### `AdminFeaturedProduct`
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `name` | string | |
+| `description` | string \| null | |
+| `status` | `draft` \| `active` \| `archived` | The product's |
+| `featured_status` | `none` \| `nominated` \| `approved` \| `rejected` | |
+| `featured_nominated_at` | string \| null | When the seller last requested featuring; `null` if never |
+| `featured_at` | string \| null | When the product was approved or featured; `null` unless `approved` |
+| `price_from_cents` | integer \| null | The lowest price of the active options; `null` without one |
+| `has_price_range` | boolean | The active options have more than one price |
+| `available` | integer | Units on sale: `on_hand − reserved` added up over the active options, `0` without one |
+| `category` | `{ id: integer, slug: string, name: string, name_ar: string }` | As `category` on the public product page |
+| `image` | `{ urls: { "400", "800", "1600" }, width, height, alt_text }` \| null | The first photo, as on `ProductCard`; `null` without one |
+| `store` | `AdminOrderStore` (§Order list) and `{ status }` | `status` as on `AdminStore` |
+
+```json
+{
+  "id": 41,
+  "name": "Stoneware pour-over set",
+  "description": "A dripper and carafe, glazed by hand.",
+  "status": "active",
+  "featured_status": "nominated",
+  "featured_nominated_at": "2026-12-28T09:14:03+00:00",
+  "featured_at": null,
+  "price_from_cents": 4200,
+  "has_price_range": true,
+  "available": 17,
+  "category": { "id": 7, "slug": "kitchen", "name": "Kitchen", "name_ar": "المطبخ" },
+  "image": {
+    "urls": {
+      "400": "https://api.example.com/storage/products/3/0f8b6c2e-5d1a-4b7e-9c3f-2a1d4e5f6071_400.webp",
+      "800": "https://api.example.com/storage/products/3/0f8b6c2e-5d1a-4b7e-9c3f-2a1d4e5f6071_800.webp",
+      "1600": "https://api.example.com/storage/products/3/0f8b6c2e-5d1a-4b7e-9c3f-2a1d4e5f6071_1600.webp"
+    },
+    "width": 1600,
+    "height": 1200,
+    "alt_text": "A cream dripper on a glass carafe"
+  },
+  "store": {
+    "id": 3,
+    "slug": "copper-kettle",
+    "name": "Copper Kettle",
+    "theme": { "primary_color": "#a1522a", "font": "zilla-slab" },
+    "logo": null,
+    "initials": "CK",
+    "status": "active"
+  }
+}
+```
 
 ## Orders
 
