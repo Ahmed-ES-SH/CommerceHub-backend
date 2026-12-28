@@ -35,6 +35,8 @@ enum ErrorCode: string
     case CartEmpty = 'CART_EMPTY';
     case CouponInvalid = 'COUPON_INVALID';
     case CouponAlreadyUsed = 'COUPON_ALREADY_USED';
+    case CouponCodeTaken = 'COUPON_CODE_TAKEN';
+    case CouponLimitTooLow = 'COUPON_LIMIT_TOO_LOW';
     case StoreAlreadyExists = 'STORE_ALREADY_EXISTS';
     case TooManyRequests = 'TOO_MANY_REQUESTS';
     case ResubmitLimitReached = 'RESUBMIT_LIMIT_REACHED';
@@ -48,9 +50,9 @@ enum ErrorCode: string
             self::NotFound, self::StoreUnavailable => 404,
             self::OrderAlreadyPaid, self::OrderNotCancellable, self::IllegalTransition, self::StoreChanged,
             self::CategoryInUse, self::StoreHasHistory, self::ProductInOrders, self::StockChanged,
-            self::ProductBusy, self::PayoutsChanged, self::PageChanged => 409,
+            self::ProductBusy, self::PayoutsChanged, self::PageChanged, self::CouponCodeTaken => 409,
             self::ValidationFailed, self::CodeInvalid, self::CodeExpired, self::InsufficientStock, self::InsufficientBalance, self::CartEmpty, self::CouponInvalid,
-            self::CouponAlreadyUsed, self::StoreAlreadyExists => 422,
+            self::CouponAlreadyUsed, self::CouponLimitTooLow, self::StoreAlreadyExists => 422,
             self::TooManyRequests, self::ResubmitLimitReached => 429,
             self::PaymentProviderUnavailable => 502,
         };

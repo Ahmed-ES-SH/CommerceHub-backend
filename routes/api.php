@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\Public\StoreDirectoryController;
 use App\Http\Controllers\Api\Public\StorefrontController;
 use App\Http\Controllers\Api\Public\VariantAvailabilityController;
 use App\Http\Controllers\Api\Vendor\BalanceController;
+use App\Http\Controllers\Api\Vendor\CouponController;
 use App\Http\Controllers\Api\Vendor\InventoryMovementController;
 use App\Http\Controllers\Api\Vendor\OrderController as VendorOrderController;
 use App\Http\Controllers\Api\Vendor\PageController;
@@ -132,6 +133,10 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
                 ->whereNumber('product')->name('products.option-renames.store');
             Route::post('variants/{variantId}/stock-adjustments', [StockAdjustmentController::class, 'store'])
                 ->whereNumber('variantId')->name('variants.stock-adjustments.store');
+
+            Route::post('coupons', [CouponController::class, 'store'])->name('coupons.store');
+            Route::patch('coupons/{coupon}', [CouponController::class, 'update'])->whereNumber('coupon')->name('coupons.update');
+            Route::delete('coupons/{coupon}', [CouponController::class, 'destroy'])->whereNumber('coupon')->name('coupons.destroy');
         });
         Route::delete('store', [VendorStoreController::class, 'destroy'])->name('store.destroy');
         Route::get('store/history', [VendorStoreController::class, 'history'])->name('store.history');
@@ -142,6 +147,9 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::get('products', [ProductController::class, 'index'])->name('products.index');
         Route::get('products/{product}', [ProductController::class, 'show'])->whereNumber('product')->name('products.show');
         Route::get('inventory/movements', [InventoryMovementController::class, 'index'])->name('inventory.movements.index');
+        Route::get('coupons', [CouponController::class, 'index'])->name('coupons.index');
+        Route::get('coupons/example', [CouponController::class, 'example'])->name('coupons.example');
+        Route::get('coupons/{coupon}', [CouponController::class, 'show'])->whereNumber('coupon')->name('coupons.show');
         Route::get('orders', [VendorOrderController::class, 'index'])->name('orders.index');
         Route::get('orders/{number}', [VendorOrderController::class, 'show'])->name('orders.show');
         // A suspended store still has to deliver what it already sold.

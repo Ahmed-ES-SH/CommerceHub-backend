@@ -2,12 +2,13 @@
 
 namespace App\Http\Requests\Checkout;
 
+use App\Domain\Coupons\Support\CouponCode;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * The only checkout input is the shipping address (data-model.md `Order.shipping_address`); items
- * and prices come from the database cart.
+ * The only checkout inputs are the shipping address (data-model.md `Order.shipping_address`) and an
+ * optional coupon code; items and prices come from the database cart.
  */
 class StartCheckoutRequest extends FormRequest
 {
@@ -24,6 +25,7 @@ class StartCheckoutRequest extends FormRequest
             'shipping_address.postal_code' => ['required', 'string', 'max:20'],
             'shipping_address.country' => ['required', 'string', 'regex:/^[A-Z]{2}$/'],
             'shipping_address.phone' => ['nullable', 'string', 'max:30'],
+            'coupon_code' => ['nullable', 'string'],
         ];
     }
 
@@ -35,5 +37,10 @@ class StartCheckoutRequest extends FormRequest
     public function shippingAddress(): array
     {
         return array_filter($this->validated('shipping_address'), fn (?string $value): bool => $value !== null);
+    }
+
+    public function couponCode(): ?string
+    {
+        return CouponCode::read($this->validated('coupon_code'));
     }
 }

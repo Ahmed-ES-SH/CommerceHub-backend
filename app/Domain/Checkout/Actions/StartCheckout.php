@@ -3,10 +3,12 @@
 namespace App\Domain\Checkout\Actions;
 
 use App\Domain\Cart\Data\CartLine;
-use App\Domain\Cart\Support\CartHash;
 use App\Domain\Checkout\Data\CheckoutQuote;
 use App\Domain\Checkout\Data\StartedCheckout;
 use App\Domain\Checkout\Exceptions\CheckoutInProgress;
+use App\Domain\Coupons\Actions\ConsumeCoupon;
+use App\Domain\Coupons\Enums\CouponRefusal;
+use App\Domain\Coupons\Exceptions\CouponRefused;
 use App\Domain\Identity\Models\User;
 use App\Domain\Inventory\Actions\ReserveStock;
 use App\Domain\Orders\Actions\ExpireOrder;
@@ -24,20 +26,24 @@ use App\Domain\Stores\Exceptions\StoreUnavailable;
 use App\Domain\Stores\Models\Store;
 use App\Support\ApiException;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use Throwable;
 
 /**
  * Turns one store's cart into a pending order with reserved stock and a Stripe payment page
  * (FR-022..FR-024, data-model.md §Flows "Start checkout").
  *
- * A shopper has at most one pending order per store. An unchanged cart at an unchanged total gets the
- * same order back; any other replaces it. The lock makes a second tab wait for the first one's
- * payment page; `orders_one_pending_per_store` still holds if the lock is lost. Stripe is called only
- * before or after the transaction that creates the order. An order that ended while Stripe was
- * opening its page keeps the page's id, but the address is not given out.
+ * A shopper has at most one pending order per store. An unchanged cart and coupon code at an
+ * unchanged total get the same order back; anything else replaces it. A refused code stops checkout
+ * before the pending order is touched, and a new order takes its coupon's use in the transaction
+ * that reserves its stock. The lock makes a second tab wait for the first one's payment page;
+ * `orders_one_pending_per_store` still holds if the lock is lost. Stripe is called only before or
+ * after the transaction that creates the order. An order that ended while Stripe was opening its
+ * page keeps the page's id, but the address is not given out.
  */
 class StartCheckout
 {
@@ -46,12 +52,15 @@ class StartCheckout
      * calls (close the old page, read why Stripe refused, open the new page) of 10 seconds each
      * (`services.stripe.timeout_seconds`, never retried). The rest is ample time for the database.
      */
-    private const int LockSeconds = 120;
+    private const int LOCK_SECONDS = 120;
+
+    private const string FOREIGN_KEY_VIOLATION = '23503';
 
     public function __construct(
         private QuoteCheckout $quoteCheckout,
         private CloseUnpaidOrder $closeUnpaidOrder,
         private ReserveStock $reserveStock,
+        private ConsumeCoupon $consumeCoupon,
         private ExpireOrder $expireOrder,
         private StripeGateway $stripe,
     ) {}
@@ -59,16 +68,18 @@ class StartCheckout
     /**
      * @param  array<string, string>  $shippingAddress  data-model.md `Order.shipping_address`
      * @param  string  $locale  language of the page Stripe sends the shopper back to
+     * @param  string|null  $couponCode  as CouponCode::read() gives it
      *
-     * @throws ApiException CART_EMPTY, INSUFFICIENT_STOCK, STORE_UNAVAILABLE, ORDER_ALREADY_PAID,
-     *                      PAYMENT_PROVIDER_UNAVAILABLE or TOO_MANY_REQUESTS
+     * @throws ApiException CART_EMPTY, COUPON_INVALID, COUPON_ALREADY_USED, INSUFFICIENT_STOCK,
+     *                      STORE_UNAVAILABLE, ORDER_ALREADY_PAID, PAYMENT_PROVIDER_UNAVAILABLE or
+     *                      TOO_MANY_REQUESTS
      */
-    public function handle(User $user, Store $store, array $shippingAddress, string $locale): StartedCheckout
+    public function handle(User $user, Store $store, array $shippingAddress, string $locale, ?string $couponCode = null): StartedCheckout
     {
         try {
-            return Cache::lock("checkout:{$user->id}:{$store->id}", self::LockSeconds)->block(
+            return Cache::lock("checkout:{$user->id}:{$store->id}", self::LOCK_SECONDS)->block(
                 config('commerce.checkout_lock_wait_seconds'),
-                fn (): StartedCheckout => $this->reuseOrStart($user, $store, $shippingAddress, $locale),
+                fn (): StartedCheckout => $this->reuseOrStart($user, $store, $shippingAddress, $locale, $couponCode),
             );
         } catch (LockTimeoutException $exception) {
             throw new CheckoutInProgress($exception);
@@ -78,9 +89,9 @@ class StartCheckout
     /**
      * @param  array<string, string>  $shippingAddress
      */
-    private function reuseOrStart(User $user, Store $store, array $shippingAddress, string $locale): StartedCheckout
+    private function reuseOrStart(User $user, Store $store, array $shippingAddress, string $locale, ?string $couponCode): StartedCheckout
     {
-        $quote = $this->quoteCheckout->handle($user, $store);
+        $quote = $this->orderableQuote($user, $store, $couponCode);
         $pendingOrder = $user->orders()
             ->where('store_id', $store->id)
             ->where('status', OrderStatus::PendingPayment)
@@ -100,16 +111,34 @@ class StartCheckout
             $this->closeUnpaidOrder->handle($pendingOrder, OrderStatusReason::CustomerAbandoned, OrderActorType::Customer, $user->id);
         }
 
-        $order = $this->createOrder($user, $store, $shippingAddress);
+        $order = $this->createOrder($user, $store, $shippingAddress, $couponCode);
 
         return new StartedCheckout($this->openPaymentPage($order, $pages, $paymentMethodConfigurationId), isReused: false);
+    }
+
+    /**
+     * The quote to order from. A refused code stops checkout here, before anything is closed or made.
+     *
+     * @throws ApiException CART_EMPTY
+     * @throws CouponRefused
+     */
+    private function orderableQuote(User $user, Store $store, ?string $couponCode): CheckoutQuote
+    {
+        $quote = $this->quoteCheckout->handle($user, $store, $couponCode);
+        $refusal = $quote->couponCheck?->refusal;
+
+        if ($refusal !== null) {
+            throw new CouponRefused($refusal, $quote->couponCheck->coupon?->min_subtotal_cents);
+        }
+
+        return $quote;
     }
 
     private function isReusable(Order $pendingOrder, CheckoutQuote $quote): bool
     {
         $mustLastUntil = now()->addMinutes(config('commerce.checkout_reuse_min_minutes_left'));
 
-        return $pendingOrder->cart_hash === CartHash::of($quote->cart->quantities())
+        return $pendingOrder->cart_hash === $quote->cartHash()
             && $pendingOrder->grand_total_cents === $quote->totals->grandTotalCents
             && $pendingOrder->checkout_url !== null
             && $pendingOrder->reserved_until->greaterThanOrEqualTo($mustLastUntil);
@@ -130,26 +159,27 @@ class StartCheckout
     }
 
     /**
-     * Creates the order, its snapshot lines, the reservation and the first history row together.
-     * The shared lock on the store orders this against a suspension: either the store is already
-     * seen as suspended here, or the suspension sees this order.
+     * Creates the order, its snapshot lines, the reservation, the coupon's use and the first history
+     * row together. The shared lock on the store orders this against a suspension: either the store
+     * is already seen as suspended here, or the suspension sees this order.
      *
      * @param  array<string, string>  $shippingAddress
      */
-    private function createOrder(User $user, Store $store, array $shippingAddress): Order
+    private function createOrder(User $user, Store $store, array $shippingAddress, ?string $couponCode): Order
     {
         try {
-            return DB::transaction(function () use ($user, $store, $shippingAddress): Order {
+            return DB::transaction(function () use ($user, $store, $shippingAddress, $couponCode): Order {
                 $lockedStore = Store::query()->sharedLock()->findOrFail($store->id);
 
                 if (! $lockedStore->canSell()) {
                     throw new StoreUnavailable($lockedStore);
                 }
 
-                $quote = $this->quoteCheckout->handle($user, $lockedStore);
+                $quote = $this->orderableQuote($user, $lockedStore, $couponCode);
                 $order = $user->orders()->create($this->orderAttributes($quote, $shippingAddress));
                 $order->items()->createMany(array_map($this->itemAttributes(...), $quote->cart->lines));
                 $this->reserveStock->handle($order, OrderActorType::Customer, $user->id);
+                $this->consumeCouponOf($quote);
                 $order->statusChanges()->create([
                     'axis' => OrderStatusAxis::Status,
                     'from_value' => null,
@@ -160,9 +190,36 @@ class StartCheckout
 
                 return $order->refresh();
             });
-        } catch (UniqueConstraintViolationException $exception) {
-            throw new CheckoutInProgress($exception);
+        } catch (QueryException $exception) {
+            throw $this->checkoutErrorFor($exception);
         }
+    }
+
+    private function consumeCouponOf(CheckoutQuote $quote): void
+    {
+        $coupon = $quote->appliedCoupon();
+
+        if ($coupon !== null) {
+            $this->consumeCoupon->handle($coupon);
+        }
+    }
+
+    /**
+     * The database refuses a new order when a request came in between; this says which one. Any other
+     * failure stays as it is.
+     */
+    private function checkoutErrorFor(QueryException $exception): Throwable
+    {
+        $index = $exception instanceof UniqueConstraintViolationException ? $exception->index : null;
+        $isCouponDeleted = $exception->getCode() === self::FOREIGN_KEY_VIOLATION
+            && str_contains($exception->getMessage(), 'orders_coupon_foreign');
+
+        return match (true) {
+            $index === 'orders_one_pending_per_store' => new CheckoutInProgress($exception),
+            $index === 'orders_coupon_once_per_customer' => new CouponRefused(CouponRefusal::Used, previous: $exception),
+            $isCouponDeleted => new CouponRefused(CouponRefusal::NotValid, previous: $exception),
+            default => $exception,
+        };
     }
 
     /**
@@ -172,10 +229,14 @@ class StartCheckout
     private function orderAttributes(CheckoutQuote $quote, array $shippingAddress): array
     {
         $totals = $quote->totals;
+        $coupon = $quote->appliedCoupon();
 
         return [
             'store_id' => $quote->cart->store->id,
             'subtotal_cents' => $totals->subtotalCents,
+            'discount_cents' => $totals->discountCents,
+            'coupon_id' => $coupon?->id,
+            'coupon_code' => $coupon?->code,
             'shipping_cents' => $totals->shippingCents,
             'tax_cents' => $totals->taxCents,
             'grand_total_cents' => $totals->grandTotalCents,
@@ -183,7 +244,7 @@ class StartCheckout
             'tax_rate_bps' => $totals->taxRateBps,
             'platform_fee_bps' => $totals->platformFeeBps,
             'shipping_address' => $shippingAddress,
-            'cart_hash' => CartHash::of($quote->cart->quantities()),
+            'cart_hash' => $quote->cartHash(),
             'reserved_until' => now()->addMinutes(config('commerce.checkout_session_minutes')),
         ];
     }

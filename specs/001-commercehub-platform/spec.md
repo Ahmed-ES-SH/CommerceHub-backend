@@ -341,8 +341,9 @@ confirm only one succeeds; let one order expire and confirm the coupon is usable
 1. **Given** a coupon code entered in any case, **When** saved, **Then** it is stored upper-case and
    must be unique in that store.
 2. **Given** a coupon from Store A, **When** used at Store B's checkout, **Then** it never applies.
-3. **Given** a shopper with a pending or paid order using a coupon, **When** she uses it again, **Then**
-   it is refused.
+3. **Given** a shopper with a paid or cancelled order using a coupon, **When** she uses it again,
+   **Then** it is refused. Her own unpaid order in that store doesn't count when she checks out there
+   again.
 4. **Given** a usage limit, **When** many shoppers use it at once, **Then** uses never exceed the limit.
 
 ---
@@ -558,7 +559,8 @@ export the list as the vendor; another vendor cannot see the list.
 **Coupons, featured, newsletter, alerts, reporting, email**
 
 - **FR-035**: Vendors MUST be able to create per-store coupons usable once per shopper, released only
-  when an order expires. Validity times are stored in UTC; the vendor's browser sends the end of the
+  when an order expires; the shopper's own unpaid order in that store doesn't count as a use when she
+  checks out there again. Validity times are stored in UTC; the vendor's browser sends the end of the
   chosen last day. [FR-CP-1, PRD OQ-30] (P2)
 - **FR-036**: Vendors MUST be able to nominate products for home featured; admins approve, reject or
   feature directly. [FR-CA-5] (P2)

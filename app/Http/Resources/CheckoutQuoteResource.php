@@ -17,7 +17,6 @@ class CheckoutQuoteResource extends JsonResource
     public function toArray(Request $request): array
     {
         $store = $this->resource->cart->store;
-        $totals = $this->resource->totals;
 
         return [
             'store' => [
@@ -27,13 +26,37 @@ class CheckoutQuoteResource extends JsonResource
                 'can_sell' => $store->canSell(),
             ],
             'items' => CartLineResource::collection($this->resource->cart->lines),
-            'totals' => [
-                'subtotal_cents' => $totals->subtotalCents,
-                'discount_cents' => 0,
-                'shipping_cents' => $totals->shippingCents,
-                'tax_cents' => $totals->taxCents,
-                'grand_total_cents' => $totals->grandTotalCents,
-            ],
+            'totals' => $this->resource->totals->amounts(),
+            'coupon' => $this->coupon(),
+        ];
+    }
+
+    /**
+     * Null without a code. A code that isn't valid tells nothing but the reason.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function coupon(): ?array
+    {
+        $check = $this->resource->couponCheck;
+
+        if ($check === null) {
+            return null;
+        }
+
+        $answer = ['code' => $check->code, 'applied' => $check->refusal === null, 'reason' => $check->refusal?->value];
+
+        if ($check->coupon === null) {
+            return $answer;
+        }
+
+        return [
+            ...$answer,
+            'type' => $check->coupon->type->value,
+            'percent_bps' => $check->coupon->percent_bps,
+            'amount_cents' => $check->coupon->amount_cents,
+            'min_subtotal_cents' => $check->coupon->min_subtotal_cents,
+            'below_free_shipping_notice' => $this->resource->totals->lostFreeShipping,
         ];
     }
 }

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Customer;
 use App\Domain\Catalog\Queries\FindPublicStore;
 use App\Domain\Checkout\Actions\QuoteCheckout;
 use App\Domain\Checkout\Actions\StartCheckout;
+use App\Domain\Coupons\Support\CouponCode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Checkout\StartCheckoutRequest;
 use App\Http\Resources\CheckoutQuoteResource;
@@ -24,13 +25,15 @@ class CheckoutController extends Controller
     {
         $store = $findPublicStore->handle($storeSlug);
 
-        return new CheckoutQuoteResource($quoteCheckout->handle($request->user(), $store));
+        $couponCode = CouponCode::read($request->query('coupon'));
+
+        return new CheckoutQuoteResource($quoteCheckout->handle($request->user(), $store, $couponCode));
     }
 
     public function store(StartCheckoutRequest $request, string $storeSlug, FindPublicStore $findPublicStore, StartCheckout $startCheckout): JsonResponse
     {
         $store = $findPublicStore->handle($storeSlug);
-        $checkout = $startCheckout->handle($request->user(), $store, $request->shippingAddress(), EmailLocale::of($request));
+        $checkout = $startCheckout->handle($request->user(), $store, $request->shippingAddress(), EmailLocale::of($request), $request->couponCode());
 
         return (new StartedCheckoutResource($checkout))
             ->response()
