@@ -8,7 +8,7 @@ Called by Next.js Server Components (ISR pages) and the BFF. Only sellable store
 
 | Method & path | Purpose | Response `data` | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/home` | Platform home payload | `{ featured: ProductCard[] (≤12, by featured_at desc), stores: StoreCard[] (≤12), windows: { [storeSlug]: ProductCard[] (≤3, featured first by newest featured_at, then newest) }, street_open: string|null (first store slug) }` (`windows` is `{}` when there are no stores; an empty store maps to `[]`) | — | US-DISC-02 |
+| `GET /api/home` | Platform home payload | `{ featured: ProductCard[] (≤12, by featured_at then id, newest first), stores: StoreCard[] (≤12), windows: { [storeSlug]: ProductCard[] (≤3, featured first by newest featured_at, then newest) }, street_open: string|null (first store slug) }` (`windows` is `{}` when there are no stores; an empty store maps to `[]`) | — | US-DISC-02 |
 | `GET /api/stores` | Store directory, paginated | `StoreCard[]`: `id, slug, name, description, logo (urls or null), initials, theme (object, `{}` when empty), product_count (publicly listed products)` | — | US-DISC-02 |
 | `GET /api/stores/{slug}` | Store landing page | `{ store: StoreCard, page: { sections: published_sections, published_at } }` | `404 STORE_UNAVAILABLE` with `{ store: { slug, name } }` when suspended/unsellable (frontend shows "Store unavailable") | FR-SP-1, FR-ST-4 |
 | `GET /api/stores/{slug}/page-data` | What the published page's sections show | `{ products, categories, photos }` (below) | `404 NOT_FOUND`, `404 STORE_UNAVAILABLE`, as `GET /api/stores/{slug}` | US-PAGE-01 |

@@ -2,8 +2,10 @@
 
 use App\Http\Controllers\Api\Admin\AlertController;
 use App\Http\Controllers\Api\Admin\CategoryController;
+use App\Http\Controllers\Api\Admin\FeaturedController;
 use App\Http\Controllers\Api\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\Admin\PayoutController as AdminPayoutController;
+use App\Http\Controllers\Api\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Api\Admin\StoreController as AdminStoreController;
 use App\Http\Controllers\Api\Admin\StoreReviewController;
 use App\Http\Controllers\Api\Customer\AuthController;
@@ -119,6 +121,8 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
             Route::post('products', [ProductController::class, 'store'])->name('products.store');
             Route::patch('products/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('products.update');
             Route::delete('products/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('products.destroy');
+            Route::post('products/{product}/featured-nomination', [ProductController::class, 'nominate'])
+                ->whereNumber('product')->name('products.featured-nomination');
             Route::post('products/{product}/images', [ProductImageController::class, 'store'])->whereNumber('product')->name('products.images.store');
             Route::patch('products/{product}/images/{imageId}', [ProductImageController::class, 'update'])
                 ->whereNumber('product')->whereNumber('imageId')->name('products.images.update');
@@ -177,6 +181,9 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::post('alerts/{alert}/resolve', [AlertController::class, 'resolve'])->whereNumber('alert')->name('alerts.resolve');
         Route::get('store-balances', [AdminPayoutController::class, 'balances'])->name('store-balances.index');
         Route::get('payouts', [AdminPayoutController::class, 'index'])->name('payouts.index');
+        Route::get('featured', [FeaturedController::class, 'index'])->name('featured.index');
+        Route::get('products', [AdminProductController::class, 'index'])->name('products.index');
+        Route::post('products/{product}/featured', [FeaturedController::class, 'decision'])->whereNumber('product')->name('products.featured');
     });
 });
 

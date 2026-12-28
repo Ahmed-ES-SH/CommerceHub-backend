@@ -350,8 +350,10 @@ confirm only one succeeds; let one order expire and confirm the coupon is usable
 
 ### User Story 11 - Featured products on the home page (Priority: P2)
 
-Vendors nominate products for the platform home page. Admins approve, reject or feature products
-directly. A store's own "Featured Products" landing section is separate and chosen freely.
+Vendors nominate products for the platform home page. Admins approve or reject nominations, feature
+products directly and remove featured ones. Only a product on sale (active, in an active store) can
+be nominated, approved or featured. A store's own "Featured Products" landing section is separate and
+chosen freely.
 [US-FEAT-01]
 
 **Why this priority**: Improves discovery; the home page works without it.
@@ -363,7 +365,10 @@ minute; reject another and confirm it never appears.
 
 1. **Given** a nominated product, **When** the admin approves it, **Then** it appears in home featured;
    rejected or nominated products never appear.
-2. **Given** a moderation decision, **When** saved, **Then** the home featured section refreshes.
+2. **Given** an approval, a direct featuring or a removal, **When** saved, **Then** the home featured
+   section refreshes; a rejection changes no public page and refreshes nothing.
+3. **Given** a product that is not on sale, **When** its vendor nominates it or an admin approves or
+   features it, **Then** it is refused.
 
 ---
 

@@ -52,6 +52,14 @@ class Product extends Model
     }
 
     /**
+     * Whether shoppers can see the product now: publiclyListed() asked about this one.
+     */
+    public function isOnSale(): bool
+    {
+        return self::query()->publiclyListed()->whereKey($this->getKey())->exists();
+    }
+
+    /**
      * Products visible in public listings.
      *
      * @param  Builder<self>  $query
@@ -81,6 +89,32 @@ class Product extends Model
                 ->orderBy('sort_order')
                 ->orderBy('id'),
         ]);
+    }
+
+    /**
+     * The featured products, the last featured first: what the home page and the admin's list show,
+     * in one order.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function featuredNewestFirst(Builder $query): void
+    {
+        $query->where('featured_status', FeaturedStatus::Approved)
+            ->orderByDesc('featured_at')
+            ->orderByDesc('id');
+    }
+
+    /**
+     * Eager-loads what AdminFeaturedProductResource reads: the card's relations, the category and
+     * the whole store, whose status the card's columns leave out.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function withAdminFeaturedRelations(Builder $query): void
+    {
+        $query->withCardRelations()->with(['category', 'store']);
     }
 
     /**

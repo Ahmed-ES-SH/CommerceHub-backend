@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Vendor;
 
 use App\Domain\Catalog\Actions\CreateProduct;
 use App\Domain\Catalog\Actions\DeleteProduct;
+use App\Domain\Catalog\Actions\NominateProduct;
 use App\Domain\Catalog\Actions\UpdateProduct;
 use App\Domain\Catalog\Queries\ListVendorProducts;
 use App\Domain\Stores\Models\Store;
@@ -54,6 +55,14 @@ class ProductController extends Controller
         Gate::authorize('update', [$model, $store]);
 
         return new VendorProductResource($updateProduct->handle($model, $store, $request->validated()));
+    }
+
+    public function nominate(int $product, Store $store, NominateProduct $nominateProduct): VendorProductResource
+    {
+        $model = $store->products()->findOrFail($product);
+        Gate::authorize('update', [$model, $store]);
+
+        return new VendorProductResource($nominateProduct->handle($model));
     }
 
     public function destroy(int $product, Store $store, DeleteProduct $deleteProduct): Response
