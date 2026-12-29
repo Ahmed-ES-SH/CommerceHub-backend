@@ -21,7 +21,7 @@ class VendorPageResource extends JsonResource
     }
 
     /**
-     * @return array{draft_sections: array<int, mixed>, published_sections: array<int, mixed>, schema_version: int, published_at: ?string, draft_version: int, draft_saved_at: ?string, goods?: array<string, mixed>}
+     * @return array{draft_sections: array<int, mixed>, published_sections: array<int, mixed>, schema_version: int, published_at: ?string, draft_version: int, draft_saved_at: ?string, is_published_by_seller: bool, goods?: array<string, mixed>}
      */
     public function toArray(Request $request): array
     {
@@ -32,6 +32,7 @@ class VendorPageResource extends JsonResource
             'published_at' => $this->published_at?->toIso8601String(),
             'draft_version' => $this->draft_version,
             'draft_saved_at' => $this->draft_saved_at?->toIso8601String(),
+            'is_published_by_seller' => $this->resource->isPublishedBySeller(),
             'goods' => $this->when($this->goods !== null, fn (): array => PageGoodsResource::make($this->goods)->resolve($request)),
         ];
     }

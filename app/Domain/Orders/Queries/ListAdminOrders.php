@@ -2,8 +2,8 @@
 
 namespace App\Domain\Orders\Queries;
 
-use App\Domain\Alerts\Enums\AdminAlertType;
 use App\Domain\Alerts\Models\AdminAlert;
+use App\Domain\Alerts\Queries\OpenRefundAlerts;
 use App\Domain\Identity\Models\User;
 use App\Domain\Orders\Enums\OrderSort;
 use App\Domain\Orders\Models\Order;
@@ -20,6 +20,8 @@ use Illuminate\Support\Collection;
  */
 class ListAdminOrders
 {
+    public function __construct(private OpenRefundAlerts $openRefundAlerts) {}
+
     /**
      * The matching orders of every store, in the order to list them, with their store, customer and
      * lines. A search matches the number, the customer's name or the store's name.
@@ -64,7 +66,7 @@ class ListAdminOrders
 
     public function openRefundFailureCount(): int
     {
-        return $this->openRefundFailures()->count();
+        return $this->openRefundAlerts->oldestFirst()->count();
     }
 
     /**
@@ -72,20 +74,8 @@ class ListAdminOrders
      */
     public function oldestOpenRefundFailure(): ?AdminAlert
     {
-        return $this->openRefundFailures()
+        return $this->openRefundAlerts->oldestFirst()
             ->with(['order' => fn (BelongsTo $order) => $order->with(['store', 'user', 'statusChanges.paymentEvent', ...Order::itemRelations()])])
-            ->oldest()
-            ->orderBy('id')
             ->first();
-    }
-
-    /**
-     * @return Builder<AdminAlert>
-     */
-    private function openRefundFailures(): Builder
-    {
-        return AdminAlert::query()
-            ->where('type', AdminAlertType::RefundFailed)
-            ->whereNull('resolved_at');
     }
 }

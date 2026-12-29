@@ -492,12 +492,16 @@ is still `refund_pending`: there is no reason and no payment event yet.
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `GET /api/admin/alerts` | `?state=open\|resolved&type=&page=` (open newest first: `created_at`, then `id`) | `Alert[]`, each also with `message`, `payment_event_id` and `context` | — | US-ALERT-01 |
-| `GET /api/admin/alerts/count` | — | `{ open: n }` (nav badge) | — | US-ALERT-01 AC4 |
+| `GET /api/admin/alerts` | `?state=&type=&store=&page=&per_page=` (below) | `AdminAlertRow[]`, paginated, with `meta.counts`, `meta.type_counts`, `meta.filter_stores` and `meta.most_urgent` | `422` | US-ALERT-01 |
+| `GET /api/admin/alerts/count` | — | `{ data: { open: integer } }` (nav badge) | — | US-ALERT-01 AC4 |
 | `POST /api/admin/alerts/{id}/resolve` | `{ note? }` (≤ 1000) | `Alert` | `404`, `409 ILLEGAL_TRANSITION`, `422` `note`, `403 DEMO_READ_ONLY` | US-ALERT-01 AC4, AC5 |
 
-**`Alert`**, on the order page and as the answer of resolving. It has no message, context or event:
-a message can hold a Stripe id.
+Every endpoint above also answers `401 UNAUTHENTICATED` to a guest, `403 FORBIDDEN` to anyone who is
+not a platform admin and `429 TOO_MANY_REQUESTS`. The demo admin reads both `GET`s; the `POST`
+answers `403 DEMO_READ_ONLY`.
+
+**`Alert`**, on the order page and as the answer of resolving. No alert answer has a message, context
+or event: a message can hold a Stripe id.
 
 | Field | Type | Content |
 |---|---|---|
@@ -517,9 +521,145 @@ the first one's data. Resolving a `refund_failed` alert also says the shopper ha
 the platform sends Stripe no further refund request for that order (data-model.md §AdminAlert). An
 unknown `{id}` is `404 NOT_FOUND`; the demo admin gets `403 DEMO_READ_ONLY`.
 
+### Alert list
+
+`GET /api/admin/alerts`. An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `state` | `open`, `resolved` | `open` |
+| `type` | `refund_failed`, `auto_refund_amount_mismatch`, `auto_refund_order_not_payable`, `webhook_processing_failed` | none: every type |
+| `store` | a store's web address (`slug`), at most 100 characters; one that no store has matches no alert | none: every store |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 50 | `20` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field.
+
+**Order.** `open`: the alerts that need action first, then the others; in both groups newest first
+(`created_at`, then `id`, highest first). `resolved`: newest `resolved_at` first, then `id`, highest
+first.
+
+**Needs action** (data-model.md §AdminAlert): a `refund_failed`; a `webhook_processing_failed`; an
+automatic refund (`auto_refund_amount_mismatch` or `auto_refund_order_not_payable`) whose
+`payment_status` is neither `refunded` nor `refund_pending`, or whose `is_refund_stopped` is `true`.
+
+**Answer.** `{ data: AdminAlertRow[], links, meta }`, the usual paginator. A page past the last one
+has an empty `data`. `meta.total` is the number of alerts that match.
+
+**The most urgent one.** With `state=open` and neither `type` nor `store`, the alert in
+`meta.most_urgent` is left out of `data` and of `meta.total`, on every page. The counts still include
+it, and with a `type` or a `store` it is listed like any other alert that matches.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.counts` | `{ open, resolved }` (integers) | All alerts. No parameter changes them |
+| `meta.type_counts` | `{ refund_failed, auto_refund_amount_mismatch, auto_refund_order_not_payable, webhook_processing_failed }` (integers) | The alerts of the chosen `state` by type, all four always. `type` and `store` don't change them |
+| `meta.filter_stores` | `{ slug: string, name: string }[]` | The stores with an alert in the chosen `state`, for the store filter. A to Z by name in the database's collation, then by `id` |
+| `meta.most_urgent` | `AdminAlertRow` \| null | The oldest (`created_at`, then `id`) open `refund_failed` alert, whatever the parameters; `null` without one. It is the alert of `meta.oldest_failed_refund` (§Order list) |
+
+The number of queries doesn't grow with the number of alerts.
+
+### `AdminAlertRow`
+
+The fields of `Alert`, except that `store` is an `AdminOrderStore` (§Order list) or `null`, and:
+
+| Field | Type | Content |
+|---|---|---|
+| `customer_name` | string \| null | Hidden from the demo admin when the customer is a real person |
+| `amount_cents` | integer \| null | The order's `paid_amount_cents` (§Order details) |
+| `order_total_cents` | integer \| null | The order's `grand_total_cents` |
+| `late_by_minutes` | integer \| null | Minutes from when the order expired (`expired_at`) until its payment was recorded (`paid_at`), rounded, at least 1; `null` unless the payment came after the order had expired |
+| `payment_status` | string \| null | The order's: `unpaid`, `paid`, `failed`, `refund_pending`, `refunded` or `refund_failed` |
+| `is_refund_stopped` | boolean | `payment_status` is `refund_pending` and the order has a resolved `refund_failed` alert: the platform sends no further refund request (data-model.md §AdminAlert). A request that Stripe took before can still be under way |
+| `is_note_hidden` | boolean | A `resolution_note` exists and this viewer may not read it |
+
+Without an order (a `webhook_processing_failed` alert may have none), `order`, `store` and every field
+of the order are `null`, and `is_refund_stopped` is `false`. There is no email and no Stripe id.
+
 ## Users and stats
 
-| Method & path | Response | IDs |
+| Method & path | Request | Response | Errors | IDs |
+|---|---|---|---|---|
+| `GET /api/admin/users` | `?q=&role=&sort=&page=&per_page=` (below) | `AdminUser[]`, paginated, with `meta.counts` and `meta.hides_people` | `422` | §4.4 |
+| `GET /api/admin/stats` (P1) | — | `PlatformStats` (below) | — | US-STAT-02 |
+
+Every endpoint above also answers `401 UNAUTHENTICATED` to a guest, `403 FORBIDDEN` to anyone who is
+not a platform admin and `429 TOO_MANY_REQUESTS`. The demo admin reads both.
+
+### User list
+
+`GET /api/admin/users`. An empty parameter counts as not sent.
+
+| Parameter | Values | Default |
 |---|---|---|
-| `GET /api/admin/users?q=&page=` | `{ id, name, email, is_platform_admin, is_demo, store }[]` | §4.4 |
-| `GET /api/admin/stats?from=&to=` (P1) | `{ sales_volume_cents (paid orders with shipping and tax), orders_count, commission_gross_cents (label "gross"), top_stores[≤10] }`; cancelled orders never count, whatever their refund status. Without `from` and `to`: all time | US-STAT-02 |
+| `q` | text, at most 100 characters once trimmed | none: no search |
+| `role` | `shopper`, `owner`, `admin` | none: everyone |
+| `sort` | `name`, `name-desc`, `joined`, `joined-desc` | none: newest first |
+| `page` | integer ≥ 1 | `1` |
+| `per_page` | integer 1 to 50 | `20` |
+
+Any other value answers `422 VALIDATION_FAILED` on that field.
+
+**Roles.** `shopper` has no store and isn't an admin, `owner` has a store, whatever its status, and
+`admin` is a platform admin. An admin can own a store, so the roles overlap.
+
+**Order.** `name` and `name-desc` are A to Z and Z to A in the database's collation; users with the
+same name are listed by `id`, lowest first. `joined-desc`, and the list without `sort`, are newest
+first (`joined_at`, then `id`, highest first); `joined` is the reverse (lowest first).
+
+**Search.** `q` matches any part of the name or the email, ignoring case. `%`, `_` and `\` are
+ordinary characters.
+
+**Answer.** `{ data: AdminUser[], links, meta }`, the usual paginator. A page past the last one has an
+empty `data`. `meta.total` is the number of users that match.
+
+| Field | Type | Content |
+|---|---|---|
+| `meta.counts` | `{ all, shopper, owner, admin }` (integers) | The users that match `q`, in all and by role. `role`, `sort`, `page` and `per_page` don't change them |
+| `meta.hides_people` | boolean | Whether real people are hidden from this viewer: `true` for the demo admin. It depends only on who is looking |
+
+**Hidden people** (data-model.md §Hidden personal data). For the demo admin:
+
+- `q` never matches a hidden person, and with a `q` the counts leave hidden people out too, or a count
+  would give a match away. Without a `q` they count everyone.
+- `name` and `name-desc` put hidden people last, in both directions, by `id`, lowest first, so the
+  order gives no name away.
+
+The number of queries doesn't grow with the number of users.
+
+### `AdminUser`
+
+| Field | Type | Content |
+|---|---|---|
+| `id` | integer | |
+| `name` | string | Hidden from the demo admin when the user is a real person (`O••• K•••`) |
+| `email` | string | Hidden in the same way (`o•••@•••`) |
+| `joined_at` | string (ISO-8601) | When the account was created |
+| `is_platform_admin` | boolean | |
+| `is_demo` | boolean | A demo account or a seeded person |
+| `orders_count` | integer | Every order the person placed, whatever its status |
+| `store` | `AdminOrderStore` (§Order list) \| null | The person's store; `null` without one |
+
+### Platform stats
+
+`GET /api/admin/stats` takes no parameters. Every number is about all time. It answers
+`{ data: PlatformStats }`.
+
+| Field | Type | Content |
+|---|---|---|
+| `sales_volume_cents` | integer | The sum of `grand_total_cents` of the counted orders (below), so with shipping and tax |
+| `commission_cents` | integer | The sum of `platform_fee_cents` of the counted orders. Gross: before Stripe's fees |
+| `paid_out_cents` | integer | The sum of all payouts |
+| `payout_count` | integer | The number of all payouts |
+| `store_balance_cents` | integer | The sum of all stores' ledger entries: available and pending together. May be negative |
+| `orders_total` | integer | Every order, whatever its status |
+| `active_stores` | integer | The stores whose status is `active` |
+| `top_stores` | `{ store: AdminOrderStore, status, sales_volume_cents: integer, commission_cents: integer }[]` | At most 5 stores with a counted order, highest `sales_volume_cents` first, then by the store's `id`, lowest first; `[]` without one. `status` as on `AdminStore` |
+
+**Counted orders.** The orders that have a `sale_credit` and no `refund_debit` in the ledger, as in
+the seller's balance ([vendor.md](vendor.md) §Balance). These are the `confirmed` orders: a cancelled
+order never counts, whatever its refund status.
+
+`sales_volume_cents`, `commission_cents`, `paid_out_cents` and `store_balance_cents` are read in one
+statement, so `commission_cents + paid_out_cents + store_balance_cents = sales_volume_cents` always.
+The number of queries doesn't grow with the number of orders or stores.

@@ -5,8 +5,11 @@ use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Identity\Models\User;
+use App\Domain\StorePages\Actions\SavePageDraft;
 use App\Domain\StorePages\Models\StorePage;
+use App\Domain\Stores\Actions\CreateStore;
 use App\Domain\Stores\Models\Store;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 
 function showVendorPage(Store $store): TestResponse
@@ -29,6 +32,7 @@ describe('US-PAGE-01 the seller reads the landing page', function () {
             'published_at' => '2026-12-20 09:00:00',
             'draft_version' => 4,
             'draft_saved_at' => '2026-12-27 14:30:00',
+            'created_at' => '2026-12-01 09:00:00',
         ]);
 
         $data = showVendorPage($store)->assertOk()->json('data');
@@ -40,6 +44,7 @@ describe('US-PAGE-01 the seller reads the landing page', function () {
             'published_at' => '2026-12-20T09:00:00+00:00',
             'draft_version' => 4,
             'draft_saved_at' => '2026-12-27T14:30:00+00:00',
+            'is_published_by_seller' => true,
         ])
             ->and(array_keys($data['goods']))->toBe(['products', 'categories', 'photos', 'hidden_products', 'unused_categories'])
             ->and(array_column($data['goods']['products'], 'id'))->toBe([$product->id])
@@ -76,9 +81,32 @@ describe('US-PAGE-01 the seller reads the landing page', function () {
             'published_at' => null,
             'draft_version' => 1,
             'draft_saved_at' => null,
+            'is_published_by_seller' => false,
         ])
             ->and(array_column($data['goods']['products'], 'id'))->toBe([$product->id]);
         $this->assertDatabaseCount('store_pages', 0);
+    });
+
+    it('counts the page as published by the seller only once a changed draft was published', function () {
+        Queue::fake();
+        $this->freezeSecond();
+        $owner = User::factory()->create();
+        $store = app(CreateStore::class)->handle($owner, 'Acme', 'acme', 'Cups and saucers.');
+        $isPublishedBySeller = fn (): bool => showVendorPage($store)->assertOk()->json('data.is_published_by_seller');
+        $publish = fn (int $version): TestResponse => test()->actingAs($owner)
+            ->postJson('/api/vendor/page/publish', ['draft_version_seen' => $version])->assertOk();
+
+        expect($isPublishedBySeller())->toBeFalse();
+
+        $this->travel(1)->minutes();
+        $publish(1)->assertJsonPath('data.is_published_by_seller', false);
+        app(SavePageDraft::class)->handle($store, [pageSection('banner', ['text' => 'Mine'])], 1);
+
+        expect($isPublishedBySeller())->toBeFalse();
+
+        $publish(2)->assertJsonPath('data.is_published_by_seller', true);
+
+        expect($isPublishedBySeller())->toBeTrue();
     });
 
     it('lets a suspended store read its page', function () {
