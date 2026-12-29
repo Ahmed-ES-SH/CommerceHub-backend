@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\Customer\StoreSlugController;
 use App\Http\Controllers\Api\Public\CartPreviewController;
 use App\Http\Controllers\Api\Public\CategoryTreeController;
 use App\Http\Controllers\Api\Public\HomeController;
+use App\Http\Controllers\Api\Public\NewsletterController;
 use App\Http\Controllers\Api\Public\ProductPageController;
 use App\Http\Controllers\Api\Public\SearchController;
 use App\Http\Controllers\Api\Public\StoreDirectoryController;
@@ -29,6 +30,7 @@ use App\Http\Controllers\Api\Public\VariantAvailabilityController;
 use App\Http\Controllers\Api\Vendor\BalanceController;
 use App\Http\Controllers\Api\Vendor\CouponController;
 use App\Http\Controllers\Api\Vendor\InventoryMovementController;
+use App\Http\Controllers\Api\Vendor\NewsletterSubscriberController;
 use App\Http\Controllers\Api\Vendor\OrderController as VendorOrderController;
 use App\Http\Controllers\Api\Vendor\PageController;
 use App\Http\Controllers\Api\Vendor\ProductController;
@@ -76,6 +78,9 @@ Route::middleware('bff')->name('public.')->group(function () {
     Route::get('search', SearchController::class)->middleware('throttle:search')->name('search');
     Route::get('variants/availability', VariantAvailabilityController::class)->middleware('throttle:availability')->name('variants.availability');
     Route::post('cart/preview', CartPreviewController::class)->middleware('throttle:cart-preview')->name('cart.preview');
+    Route::post('stores/{slug}/newsletter', [NewsletterController::class, 'subscribe'])->middleware('throttle:newsletter')->name('stores.newsletter.store');
+    Route::get('newsletter/unsubscribe', [NewsletterController::class, 'showUnsubscribe'])->middleware('throttle:unsubscribe-page')->name('newsletter.unsubscribe.show');
+    Route::post('newsletter/unsubscribe', [NewsletterController::class, 'unsubscribe'])->middleware('throttle:unsubscribe')->name('newsletter.unsubscribe');
 });
 
 // Customer: any logged-in user
@@ -154,6 +159,8 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::get('coupons', [CouponController::class, 'index'])->name('coupons.index');
         Route::get('coupons/example', [CouponController::class, 'example'])->name('coupons.example');
         Route::get('coupons/{coupon}', [CouponController::class, 'show'])->whereNumber('coupon')->name('coupons.show');
+        Route::get('newsletter-subscribers', [NewsletterSubscriberController::class, 'index'])->name('newsletter-subscribers.index');
+        Route::get('newsletter-subscribers/export', [NewsletterSubscriberController::class, 'export'])->name('newsletter-subscribers.export');
         Route::get('orders', [VendorOrderController::class, 'index'])->name('orders.index');
         Route::get('orders/{number}', [VendorOrderController::class, 'show'])->name('orders.show');
         // A suspended store still has to deliver what it already sold.

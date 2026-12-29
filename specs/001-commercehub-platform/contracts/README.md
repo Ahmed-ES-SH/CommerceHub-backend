@@ -61,7 +61,7 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | HTTP | Code | When |
 |---|---|---|
 | 401 | `UNAUTHENTICATED` | Missing/expired token |
-| 403 | `FORBIDDEN` | Role or policy denial (not cross-store) |
+| 403 | `FORBIDDEN` | Role or policy denial (not cross-store), or an unsubscribe link that doesn't check out |
 | 403 | `BFF_REQUIRED` | `X-BFF-Secret` missing or wrong, or not configured outside local and testing |
 | 403 | `DEMO_READ_ONLY` | Demo admin attempted a mutation |
 | 403 | `DEMO_RESTRICTED` | Demo vendor/customer attempted email/password change, store delete or Stripe change |
@@ -105,7 +105,8 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | `store-registration` | user | 5/h |
 | `store-slug-check` | user | 60/min |
 | `newsletter` | client IP | 5/min and 20/h |
-| `unsubscribe` | client IP | 20/h |
+| `unsubscribe-page` | client IP | 60/min, only `GET /api/newsletter/unsubscribe` |
+| `unsubscribe` | client IP | 20/h, only `POST /api/newsletter/unsubscribe` |
 | `email-code` | user; hourly also per address | 1 per 30 s; every code email (resend, registration, email change) counts towards 5/h per user and 10/h per address |
 | `account-credentials` | user | 5/min and 20/h, only `PATCH /api/me` with `email` or `password` |
 | default authenticated | user | 120/min |

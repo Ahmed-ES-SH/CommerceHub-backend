@@ -68,7 +68,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $limits = config('commerce.rate_limits');
 
-        foreach (['auth', 'cart-preview', 'availability', 'search'] as $perIpLimiter) {
+        foreach (['auth', 'cart-preview', 'availability', 'search', 'unsubscribe-page'] as $perIpLimiter) {
             RateLimiter::for($perIpLimiter, fn (Request $request) => Limit::perMinute($limits[$perIpLimiter]['per_minute'])->by($request->ip()));
         }
 
@@ -82,6 +82,8 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute($limits['newsletter']['per_minute'])->by('minute:'.$request->ip()),
             Limit::perHour($limits['newsletter']['per_hour'])->by('hour:'.$request->ip()),
         ]);
+
+        RateLimiter::for('unsubscribe', fn (Request $request) => Limit::perHour($limits['unsubscribe']['per_hour'])->by($request->ip()));
 
         // Only the wait between two resends: SendEmailCode counts the hourly limits, because
         // registration and email changes send codes too.
