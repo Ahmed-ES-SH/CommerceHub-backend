@@ -422,6 +422,10 @@ An alert is resolved once (`ResolveAdminAlert`): it sets `resolved_at`, `resolve
 hand, so the platform asks Stripe for no further refund of that order: `ResendMissingRefunds`
 (`payments:reconcile`) skips it, and so does a `RefundOrder` job that was already waiting, even if a
 newer alert about the order is open.
+That order's refund is **stopped** while it is still `refund_pending`. An open alert **needs action**
+when it is a `refund_failed` or a `webhook_processing_failed`, or an automatic refund whose order is
+neither `refunded` nor `refund_pending`, or whose refund is stopped; the admin's list puts these first
+(contracts/admin.md §Alert list).
 
 ### Hidden personal data for demo viewers (Demo)
 
@@ -451,6 +455,8 @@ happens in the API, never only in the page.
 - Every word of a name gets the same number of dots, so its length stays hidden. Hidden parts of an
   address are sent as `null`.
 - `q` filters never match a hidden name or email.
+- On the admin's user list, the role counts that go with a `q` leave hidden people out too, and the
+  name sorts put hidden people last, by id, in both directions (contracts/admin.md §User list).
 
 ### NewsletterSubscriber (Newsletter)
 

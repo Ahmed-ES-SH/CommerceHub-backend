@@ -910,10 +910,17 @@ page.
 | `published_at` | string \| null | When the page was last published; `null` if never |
 | `draft_version` | integer | Starts at 1 and grows by 1 with each change to the draft. Publishing doesn't change it |
 | `draft_saved_at` | string \| null | When the draft was last saved. A new store's default page is saved and published when the store is created |
+| `is_published_by_seller` | boolean | `true` once the page was published again after the store opened (below) |
 
 A store without a page row gets an empty page that was never published: both section lists `[]`,
-`schema_version` 1, `published_at` `null`, `draft_version` 1, `draft_saved_at` `null`. Reading creates
-no row.
+`schema_version` 1, `published_at` `null`, `draft_version` 1, `draft_saved_at` `null`,
+`is_published_by_seller` `false`. Reading creates no row.
+
+**`is_published_by_seller`** is `true` when `published_at` is later than the moment the page's row was
+created. Both times are kept to the second. A new store's default page has the two together, so it
+reads `false`, and publishing it unchanged changes nothing (§Publishing). The first publish that
+changes the published page makes it `true`, and it stays `true`. The seeders publish some sample
+pages themselves, and those can read `true` too.
 
 ### The goods
 
@@ -973,6 +980,7 @@ The number of queries doesn't grow with the number of products, categories or se
     "published_at": "2026-12-20T09:00:00+00:00",
     "draft_version": 4,
     "draft_saved_at": "2026-12-27T14:30:00+00:00",
+    "is_published_by_seller": true,
     "goods": {
       "products": [
         { "id": 41, "slug": "blue-mug", "name": "Blue mug", "price_from_cents": 1800,
@@ -1163,6 +1171,40 @@ unsubscribe link. `q` never finds a hidden one (data-model.md §Hidden personal 
 
 ## Stats (P1)
 
-| Method & path | Response | IDs |
+| Method & path | Request | Response | Errors | IDs |
+|---|---|---|---|---|
+| `GET /api/vendor/stats` | — | `VendorStats` (below) | — | US-STAT-01 |
+
+It also answers `401 UNAUTHENTICATED` without a valid token, `403 FORBIDDEN` to a user without a store
+and `429 TOO_MANY_REQUESTS`. It only reads, so a pending, rejected or suspended store reads it too.
+
+`GET /api/vendor/stats` takes no parameters and answers `{ data: VendorStats }`. The orders by status
+aren't here: the order list sends them as `meta.counts` (§Order list).
+
+| Field | Type | Content |
 |---|---|---|
-| `GET /api/vendor/stats?from=&to=` | `{ revenue_cents (confirmed orders, so never cancelled ones), orders_by_status, best_sellers[≤10], low_stock[available ≤ 5] }` | US-STAT-01 |
+| `revenue_cents` | integer | The sum of `grand_total_cents` of the counted orders (below); `0` without one |
+| `best_sellers` | `{ product_id: integer, name: string, image, units_sold: integer }[]` | At most 3 products of the counted orders, most units first, then by `product_id`, lowest first; `[]` without one |
+| `low_stock` | `{ product_id: integer, name: string, image, variant_label: string \| null, available: integer }[]` | At most 3 products that are running out (below), fewest units first, then by `product_id`, lowest first; `[]` without one |
+
+In both lists `name` and `image` are the product's as they are now, not as on the order. `image` is
+`Image` \| `null`, as on `VendorProductSummary`: the first photo (lowest `sort_order`, then `id`).
+
+**Counted orders.** The store's `confirmed` orders whose `paid_at` is in the last 30 days: 30 × 24
+hours before now, the edge included. A cancelled order never counts. `revenue_cents` is what the
+customers paid, before the platform's fee.
+
+**`best_sellers`.** The lines of the counted orders, grouped by product. `units_sold` is the sum of
+their `quantity`. A product counts whatever its status is now. A product with orders can't be deleted
+(§Deleting and archiving a product), so every line has its product.
+
+**`low_stock`.** One row for each `active` product whose `active` variant with the fewest units
+available has from 0 to `LOW_STOCK_MAX` (§Product list). `available` and `variant_label` are that
+variant's; between variants with the same number, the first by `position`, then `id`. `variant_label`
+is as on `StockRow`, and `null` when the product has one active variant.
+
+This differs from `stock=low` in the product list on purpose: it also holds sold-out variants, so a
+product with variants at 0 and 20 is here and in neither stock filter. All its products are in
+`GET /api/vendor/products?status=active&sort=stock`.
+
+The number of queries doesn't grow with the number of orders or products.

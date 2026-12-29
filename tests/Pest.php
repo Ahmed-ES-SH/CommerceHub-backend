@@ -457,3 +457,15 @@ function expectCouponUses(Coupon $coupon, int $uses): void
     expect($coupon->fresh()->used_count)->toBe($uses)
         ->and($holdingOrders)->toBe($uses);
 }
+
+/**
+ * An order of the store paid through the webhook, so confirmed and credited to the store, with 2
+ * units of a new product. It totals the subtotal + 2900, with a fee of 500.
+ */
+function payStoreOrder(Store $store, int $subtotalCents): Order
+{
+    $order = reservedOrder(['store_id' => $store->id, 'subtotal_cents' => $subtotalCents, 'grand_total_cents' => $subtotalCents + 2900]);
+    deliverPaidSession($order, "evt_paid_{$order->id}", ['amount_total' => $subtotalCents + 2900, 'payment_intent' => "pi_{$order->id}"]);
+
+    return $order->refresh();
+}

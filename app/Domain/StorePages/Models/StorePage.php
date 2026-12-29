@@ -74,6 +74,16 @@ class StorePage extends Model
     }
 
     /**
+     * Whether the page was published again after the store opened. A new store's default page is
+     * published no later than its row is created, both to the second, and only publishing moves
+     * `published_at`.
+     */
+    public function isPublishedBySeller(): bool
+    {
+        return $this->published_at !== null && $this->published_at->gt($this->created_at);
+    }
+
+    /**
      * @param  array<mixed>  $array
      * @return array<mixed>
      */
