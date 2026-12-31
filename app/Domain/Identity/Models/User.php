@@ -7,6 +7,7 @@ use App\Domain\Identity\Enums\DemoRole;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Stores\Models\Store;
 use Database\Factories\UserFactory;
+use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -24,9 +25,9 @@ use Laravel\Sanctum\HasApiTokens;
  * admin = `is_platform_admin` (data-model.md §User).
  */
 #[UseFactory(UserFactory::class)]
-#[Fillable(['name', 'email', 'password'])]
+#[Fillable(['name', 'email', 'password', 'locale'])]
 #[Hidden(['password'])]
-class User extends Authenticatable
+class User extends Authenticatable implements HasLocalePreference
 {
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
@@ -47,6 +48,7 @@ class User extends Authenticatable
         'is_platform_admin' => false,
         'is_demo' => false,
         'is_sandbox' => false,
+        'locale' => 'en',
     ];
 
     /**
@@ -102,6 +104,11 @@ class User extends Authenticatable
     public function addresses(): HasMany
     {
         return $this->hasMany(UserAddress::class);
+    }
+
+    public function preferredLocale(): string
+    {
+        return $this->locale;
     }
 
     public function isVendor(): bool

@@ -12,7 +12,7 @@ use Illuminate\Http\Request;
 
 /**
  * The signed-in user: who they are and which roles they hold (US-AUTH-02), and changes to their name,
- * email and password (US-AUTH-05).
+ * email and password (US-AUTH-05) and language (US-I18N-06).
  */
 #[Group('Customer', weight: 2)]
 class MeController extends Controller

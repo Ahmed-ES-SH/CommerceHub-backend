@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Changes the user's name, email and password together or not at all (US-AUTH-05, FR-047). The
- * request has checked the current password already.
+ * Changes the user's name, email, password and language together or not at all (US-AUTH-05, FR-047).
+ * The request has checked the current password already.
  */
 class UpdateProfile
 {
@@ -21,11 +21,12 @@ class UpdateProfile
     ) {}
 
     /**
-     * @param  array{name?: string, email?: string, password?: string}  $changes  without an email equal to the current one
+     * @param  array{name?: string, email?: string, password?: string, locale?: string}  $changes  without an email equal to the current one
+     * @param  string  $pageLocale  the language of the code sent to a new email
      *
      * @throws ValidationException when another request took the email or changed the password first
      */
-    public function handle(User $user, #[\SensitiveParameter] array $changes, string $locale): User
+    public function handle(User $user, #[\SensitiveParameter] array $changes, string $pageLocale): User
     {
         try {
             $updated = DB::transaction(fn (): User => $this->save($user, $changes));
@@ -35,9 +36,9 @@ class UpdateProfile
 
         if (isset($changes['email'])) {
             // The address is saved. Confirming it is optional, so a failure here is only logged.
-            rescue(function () use ($updated, $locale): void {
+            rescue(function () use ($updated, $pageLocale): void {
                 $this->emailCodes->forget($updated);
-                $this->sendEmailCode->handle($updated, $locale);
+                $this->sendEmailCode->handle($updated, $pageLocale);
             });
         }
 
@@ -45,7 +46,7 @@ class UpdateProfile
     }
 
     /**
-     * @param  array{name?: string, email?: string, password?: string}  $changes
+     * @param  array{name?: string, email?: string, password?: string, locale?: string}  $changes
      */
     private function save(User $user, #[\SensitiveParameter] array $changes): User
     {

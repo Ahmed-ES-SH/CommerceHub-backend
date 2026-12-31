@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 
 /*
- * PATCH /api/me (US-AUTH-05, FR-047): a new email or password needs the current password; demo
- * accounts may only change their name (US-DEMO-03).
+ * PATCH /api/me (US-AUTH-05, FR-047, US-I18N-06): a new email or password needs the current password;
+ * demo accounts may only change their name and language (US-DEMO-03).
  */
 
 beforeEach(function () {
@@ -38,6 +38,34 @@ describe('US-AUTH-05 name', function () {
             ->assertStatus(422)
             ->assertJsonValidationErrors('name');
     })->with(['empty' => '', '121 characters' => str_repeat('a', 121)]);
+});
+
+describe('US-I18N-06 language', function () {
+    it('changes it alone, without a password', function () {
+        $user = User::factory()->create();
+
+        onNewDevice($user)->patchJson('/api/me', ['locale' => 'ar'])->assertOk()->assertJsonPath('data.locale', 'ar');
+
+        expect($user->refresh()->locale)->toBe('ar');
+    });
+
+    it('changes it together with a name, whatever the language of the page', function () {
+        $user = User::factory()->create();
+
+        onNewDevice($user)->patchJson('/api/me', ['name' => 'Mona', 'locale' => 'ar'], ['Accept-Language' => 'en'])->assertOk();
+
+        expect($user->refresh()->only('name', 'locale'))->toBe(['name' => 'Mona', 'locale' => 'ar']);
+    });
+
+    it('rejects anything but en and ar with 422 and changes nothing', function (?string $locale) {
+        $user = User::factory()->create(['name' => 'Ada']);
+
+        onNewDevice($user)->patchJson('/api/me', ['name' => 'Grace', 'locale' => $locale])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('locale');
+
+        expect($user->refresh()->only('name', 'locale'))->toBe(['name' => 'Ada', 'locale' => 'en']);
+    })->with(['another language' => 'fr', 'no value' => null]);
 });
 
 describe('US-AUTH-05 email', function () {
@@ -216,13 +244,14 @@ describe('US-DEMO-03 demo accounts', function () {
         'password' => [['password' => 'long-enough', 'password_confirmation' => 'long-enough']],
     ]);
 
-    it('lets a demo user change the name, also with the unchanged email', function () {
+    it('lets a demo user change the name and language, also with the unchanged email', function () {
         $user = User::factory()->create();
         $user->forceFill(['is_demo' => true])->save();
 
-        onNewDevice($user)->patchJson('/api/me', ['name' => 'Visitor', 'email' => $user->email])
+        onNewDevice($user)->patchJson('/api/me', ['name' => 'Visitor', 'locale' => 'ar', 'email' => $user->email])
             ->assertOk()
-            ->assertJsonPath('data.name', 'Visitor');
+            ->assertJsonPath('data.name', 'Visitor')
+            ->assertJsonPath('data.locale', 'ar');
     });
 });
 

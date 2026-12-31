@@ -30,10 +30,11 @@ class AuthController extends Controller
         SendEmailCode $sendEmailCode,
         IssueApiToken $issueApiToken,
     ): JsonResponse {
-        $user = $registerUser->handle($request->validated('name'), $request->validated('email'), $request->validated('password'));
+        $locale = EmailLocale::of($request);
+        $user = $registerUser->handle($request->validated('name'), $request->validated('email'), $request->validated('password'), $locale);
 
         // The account exists by now and confirming is optional, so a failure here is only logged.
-        rescue(fn () => $sendEmailCode->handle($user, EmailLocale::of($request)));
+        rescue(fn () => $sendEmailCode->handle($user, $locale));
 
         return $this->tokenResponse($user, $issueApiToken, Response::HTTP_CREATED);
     }

@@ -53,6 +53,21 @@ describe('US-AUTH-01 register', function () {
             'password_confirmation' => 'correct-horse-battery',
         ])->assertStatus(422)->assertJsonValidationErrors('email');
     });
+
+    it('saves the language of the page as the language of the account', function (string $acceptLanguage, string $locale) {
+        $this->postJson('/api/auth/register', [
+            'name' => 'Ada',
+            'email' => 'ada@example.com',
+            'password' => 'correct-horse-battery',
+            'password_confirmation' => 'correct-horse-battery',
+        ], ['Accept-Language' => $acceptLanguage])->assertCreated()->assertJsonPath('data.user.locale', $locale);
+
+        expect(User::query()->sole()->locale)->toBe($locale);
+    })->with([
+        'English' => ['en', 'en'],
+        'Arabic' => ['ar', 'ar'],
+        'an unsupported one falls back to English' => ['fr', 'en'],
+    ]);
 });
 
 describe('US-AUTH-01 two requests at once', function () {
@@ -112,6 +127,18 @@ describe('US-AUTH-01 login and logout', function () {
             ->assertJsonStructure(['data' => ['token', 'expires_at', 'user' => ['id', 'email']]]);
     });
 
+    it('keeps the saved language when signing in and reading from a page in another one', function () {
+        User::factory()->create(['email' => 'ada@example.com', 'locale' => 'ar']);
+        $this->withHeader('Accept-Language', 'en');
+
+        $token = $this->postJson('/api/auth/login', ['email' => 'ada@example.com', 'password' => 'password'])
+            ->assertOk()
+            ->assertJsonPath('data.user.locale', 'ar')
+            ->json('data.token');
+
+        withToken($token)->getJson('/api/me')->assertOk()->assertJsonPath('data.locale', 'ar');
+    });
+
     it('answers a wrong password with the same generic message as an unknown email', function (string $email) {
         User::factory()->create(['email' => 'ada@example.com']);
 
@@ -152,6 +179,7 @@ describe('US-AUTH-02 me', function () {
                 'name' => $store->owner->name,
                 'email' => $store->owner->email,
                 'email_verified_at' => '2026-12-09T12:00:00+00:00',
+                'locale' => 'en',
                 'is_platform_admin' => false,
                 'is_demo' => false,
                 'demo_role' => null,

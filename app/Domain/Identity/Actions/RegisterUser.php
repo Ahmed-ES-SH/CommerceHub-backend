@@ -15,13 +15,14 @@ class RegisterUser
     /**
      * @throws ValidationException when another request registered the email first
      */
-    public function handle(string $name, #[\SensitiveParameter] string $email, #[\SensitiveParameter] string $password): User
+    public function handle(string $name, #[\SensitiveParameter] string $email, #[\SensitiveParameter] string $password, string $locale): User
     {
         try {
             return User::create([
                 'name' => $name,
                 'email' => $email,
                 'password' => $password,
+                'locale' => $locale,
             ]);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['email' => __('validation.unique', ['attribute' => 'email'])]);
