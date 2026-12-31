@@ -96,6 +96,7 @@ API alone. Endpoints are in [contracts/](contracts/README.md).
 | 10 | US7 demo | Log in as demo admin and approve any store; as demo vendor change password; register a normal user and open the users list as demo admin; run `php artisan demo:reset` | `403 DEMO_READ_ONLY`; `403 DEMO_RESTRICTED`; the new user's name and email are hidden; demo data back to seed |
 | 11 | IDOR | As vendor B request vendor A's product, order, coupon and page draft ids, then export subscribers | Every id request `404 NOT_FOUND`; the file holds only vendor B's subscribers |
 | 12 | US9–13 (Phase 2) | Cancel a paid order as customer; create and race a coupon with limit 1; publish a draft page; nominate and approve a featured product; subscribe twice and unsubscribe | One `refund_debit` at once, refund flow `refund_pending → refunded`, restock once; exactly one coupon use; only that store revalidated; featured on home; both subscribes `202`; unsubscribe succeeds |
+| 13 | Language and emails (US-I18N-06, FR-EM-1) | With the `queue` service up: register with `Accept-Language: ar`; change `locale` with `PATCH /api/me`; pay an order, cancel it and let Stripe confirm the refund; as admin approve one waiting store and reject another | `users.locale` follows; Mailpit (<http://localhost:8025>) has one email for the payment, the refund, the approval and the rejection, each in the recipient's language with an HTML and a text part; the cancellation itself sends none |
 
 ## Frontend hand-off check
 

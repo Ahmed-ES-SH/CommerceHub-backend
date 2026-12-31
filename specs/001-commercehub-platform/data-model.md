@@ -55,6 +55,9 @@ tasks.md call the same items P1 and P2.
   change. The 6-digit code is stored hashed in the cache for 15 minutes, one per user; a new code
   replaces the old one, it confirms only the address it was sent to, and 5 wrong tries end it. Only
   `admin:grant` depends on `email_verified_at`; no other role or rule does.
+- **Language**: `locale`, `en` or `ar` (DB CHECK), default `en`. Registering saves the language of the
+  request; after that only the user changes it, with `PATCH /api/me`. Reading and signing in don't.
+  Order and store emails use it; account emails use the language of the page (contracts/customer.md).
 - **Password reset** (App): Laravel's broker with `password_reset_tokens`, 30 minutes, single use.
 - **Sessions**: a password change deletes the user's other tokens; a reset deletes all of them.
 - **Relations**: `hasOne Store` (via `owner_id`), `hasMany CartItem`, `hasMany Order`,
@@ -95,8 +98,8 @@ tasks.md call the same items P1 and P2.
 | From | To | Actor | Side effects (after commit) |
 |---|---|---|---|
 | `null` | `pending` | vendor (create) / system (seed) | — |
-| `pending` | `active` | admin | revalidate home + store; approval email (P1) |
-| `pending` | `rejected` | admin (reason required) | rejection email (P1) |
+| `pending` | `active` | admin | revalidate home + store; `StoreApproved` email |
+| `pending` | `rejected` | admin (reason required) | `StoreRejected` email |
 | `rejected` | `pending` | vendor (resubmit; max 3 per 24 h counted from history, each counted until 24 h after it) | `submitted_at = now()` |
 | `active` | `suspended` | admin (reason required, ≤ 1000) | one queued job per pending order closes its page and expires it (`STORE_SUSPENDED`), revalidate; no email |
 | `suspended` | `active` | admin | revalidate; no email |
@@ -318,12 +321,12 @@ sets `shipped_at` / `delivered_at`. Allowed while the store is suspended.
 |---|---|---|---|
 | Start checkout | load cart, check the coupon, compute hash (with the code) and total; reuse the pending order when both are unchanged; check `FRONTEND_URL` and `STRIPE_PMC_ID`; if an old pending order must be replaced: Stripe expire session | create order + items, totals, reserve stock, consume coupon, history | Stripe create session (key `checkout-order-{id}`), save session id/url under the order's lock, even if the order ended meanwhile (then no address is given out); on failure: transaction to release + expire (`502 PAYMENT_PROVIDER_UNAVAILABLE`) |
 | Abandon | Stripe expire session (409 `ORDER_ALREADY_PAID` if complete) | lock order; if a page was saved since it was read, stop, close that page and run again; release stock and coupon only if this call ended a `pending_payment` order, `expired`/`CUSTOMER_ABANDONED`, history | revalidate nothing |
-| Session completed (pending, amount OK) | — | lock order, commit stock, `confirmed`/`paid`, clear cart rows, history with `payment_event_id` | confirmation email (P1) |
+| Session completed (pending, amount OK) | — | lock order, commit stock, `confirmed`/`paid`, clear cart rows, history with `payment_event_id` | `OrderConfirmed` email |
 | Session completed (pending, amount mismatch) | — | lock, release stock, `cancelled`, `paid → refund_pending`, history (`AMOUNT_MISMATCH`); coupon stays consumed (released only on `expired`, FR-035) | refund job, alert `auto_refund_amount_mismatch` |
 | Session completed (order expired) | — | lock, `paid → refund_pending` (status stays `expired`), history (`ORDER_NOT_PAYABLE`) | refund job, alert `auto_refund_order_not_payable` |
 | Session expired / async failed | — | lock order; release stock and coupon only if this call ended a `pending_payment` order, `expired` with reason | — |
 | Store suspended | after the suspension's commit: one queued job per pending order (5 tries), which first expires its Stripe session | per order, as for Abandon: release (only if this call ended a `pending_payment` order), `expired`/`STORE_SUSPENDED` | revalidate |
-| Cancel paid order (P1) | — | lock order and check it ([below](#cancelling-a-paid-order)), `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`), revalidate; no email yet |
+| Cancel paid order (P1) | — | lock order and check it ([below](#cancelling-a-paid-order)), `cancelled`, `refund_pending`, restock, `refund_debit` ledger entry, history (role reason) | refund job (`refund-order-{id}`), revalidate; no email (the refund webhook sends it) |
 | Refund webhook | — | `refunded` or `refund_failed` (+ `refund_failure_reason`); a late failure moves `refunded` to `refund_failed` | refund email on success; alert `refund_failed` and "refund delayed" email on failure. Never a ledger entry |
 
 #### Cancelling a paid order
