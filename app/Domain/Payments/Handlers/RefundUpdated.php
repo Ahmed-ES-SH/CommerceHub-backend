@@ -12,6 +12,9 @@ use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Exceptions\PaymentEventNotApplicable;
 use App\Domain\Payments\Models\PaymentEvent;
+use App\Mail\OrderRefundDelayed;
+use App\Mail\OrderRefunded;
+use Illuminate\Support\Facades\Mail;
 use Stripe\Refund;
 
 /**
@@ -45,6 +48,8 @@ class RefundUpdated implements PaymentEventHandler
         if ($result === PaymentStatus::RefundFailed) {
             $this->alert($order, $paymentEvent);
         }
+
+        $this->emailShopper($order, $result, $refund);
     }
 
     /**
@@ -153,6 +158,25 @@ class RefundUpdated implements PaymentEventHandler
     private function failureReasonOf(array $refund): string
     {
         return $refund['failure_reason'] ?? $refund['status'];
+    }
+
+    /**
+     * Only an end that the payment has just reached gets this far: ensureNotLate() has refused a repeat of
+     * it. A refund that is still on its way is not news. The amount is the refund's, never the order's total.
+     *
+     * @param  array<string, mixed>  $refund
+     */
+    private function emailShopper(Order $order, PaymentStatus $result, array $refund): void
+    {
+        $email = match ($result) {
+            PaymentStatus::Refunded => new OrderRefunded($order, $refund['amount'], $refund['currency']),
+            PaymentStatus::RefundFailed => new OrderRefundDelayed($order, $refund['amount'], $refund['currency']),
+            default => null,
+        };
+
+        if ($email !== null) {
+            Mail::to($order->user)->queue($email);
+        }
     }
 
     private function alert(Order $order, PaymentEvent $paymentEvent): void

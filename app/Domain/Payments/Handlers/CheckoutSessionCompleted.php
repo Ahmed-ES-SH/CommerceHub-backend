@@ -16,6 +16,8 @@ use App\Domain\Payments\Actions\RefundUnacceptedPayment;
 use App\Domain\Payments\Exceptions\PaymentEventNotApplicable;
 use App\Domain\Payments\Models\PaymentEvent;
 use App\Domain\Payments\Queries\LockSessionOrder;
+use App\Mail\OrderConfirmed;
+use Illuminate\Support\Facades\Mail;
 
 /**
  * A shopper finished the payment page, or a delayed payment succeeded. A payment of the total confirms
@@ -65,7 +67,7 @@ class CheckoutSessionCompleted implements PaymentEventHandler
 
     /**
      * Commits the stock, confirms the order, credits the store and takes the ordered variants out of the
-     * shopper's cart, all in ProcessPaymentEvent's transaction.
+     * shopper's cart, all in ProcessPaymentEvent's transaction. The shopper is emailed after its commit.
      */
     private function confirm(Order $order, PaymentEvent $paymentEvent): void
     {
@@ -79,6 +81,7 @@ class CheckoutSessionCompleted implements PaymentEventHandler
         ));
         $this->recordSaleCredit->handle($order);
         $this->clearOrderedCartItems($order);
+        Mail::to($order->user)->queue(new OrderConfirmed($order));
     }
 
     private function clearOrderedCartItems(Order $order): void

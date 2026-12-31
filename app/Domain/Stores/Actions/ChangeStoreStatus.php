@@ -10,18 +10,21 @@ use App\Domain\Stores\Enums\StoreStatus;
 use App\Domain\Stores\Jobs\ExpireSuspendedStoreOrder;
 use App\Domain\Stores\Models\Store;
 use App\Domain\Stores\Models\StoreStatusChange;
+use App\Mail\StoreApproved;
+use App\Mail\StoreRejected;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
 use App\Support\Jobs\RevalidateStorefront;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 
 /**
  * The only writer of a store's status (FR-006, constitution IV). Locks the store, checks the state
  * machine, updates the review columns and writes one `store_status_history` row in one
  * transaction. After the commit, storefront revalidation is queued when the store enters or leaves
- * `active`, and a suspension queues one job to end each unpaid order. New stores get their initial
- * null → pending row from recordCreation().
+ * `active`, a suspension queues one job to end each unpaid order, and the owner is emailed an admin's
+ * answer to a review. New stores get their initial null → pending row from recordCreation().
  */
 class ChangeStoreStatus
 {
@@ -54,7 +57,7 @@ class ChangeStoreStatus
             $this->updateStoreColumns($locked, $to, $actor, $normalizedReason);
             $locked->save();
 
-            StoreStatusChange::query()->create([
+            $change = StoreStatusChange::query()->create([
                 'store_id' => $locked->id,
                 'from_status' => $from,
                 'to_status' => $to,
@@ -65,6 +68,7 @@ class ChangeStoreStatus
 
             $this->revalidateIfNeeded($locked, $from, $to);
             $this->endUnpaidOrdersIfSuspended($locked, $to);
+            $this->emailReviewAnswer($locked, $change);
         });
 
         return $store->refresh();
@@ -205,5 +209,20 @@ class ChangeStoreStatus
                 ->get()
                 ->each(fn (Order $order) => ExpireSuspendedStoreOrder::dispatch($order));
         });
+    }
+
+    /**
+     * An admin's answer to a store that waited for review (FR-EM-1). A reactivation also makes a store
+     * active and sends nothing, and neither does anything the system or a seeder does.
+     */
+    private function emailReviewAnswer(Store $store, StoreStatusChange $change): void
+    {
+        if ($change->actor_type !== StoreActorType::Admin || $change->from_status !== StoreStatus::Pending) {
+            return;
+        }
+
+        $email = $change->to_status === StoreStatus::Active ? new StoreApproved($store) : new StoreRejected($change);
+
+        Mail::to($store->owner)->queue($email);
     }
 }
