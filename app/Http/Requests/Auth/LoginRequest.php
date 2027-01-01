@@ -24,7 +24,8 @@ class LoginRequest extends FormRequest
 
     /**
      * Returns the user the credentials belong to. A wrong password and an unknown email get the
-     * same message, so the response never reveals which emails are registered.
+     * same message, so the response never reveals which emails are registered. A demo login that is
+     * switched off gets it too, after the same password check.
      *
      * @throws ValidationException
      */
@@ -32,7 +33,7 @@ class LoginRequest extends FormRequest
     {
         $user = User::query()->where('email', $this->string('email')->trim()->lower()->value())->first();
 
-        if ($user === null || ! Hash::check($this->string('password')->value(), $user->password)) {
+        if ($user === null || ! Hash::check($this->string('password')->value(), $user->password) || $user->isSwitchedOffDemoLogin()) {
             throw ValidationException::withMessages(['email' => __('auth.failed')]);
         }
 

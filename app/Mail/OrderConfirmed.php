@@ -28,6 +28,7 @@ class OrderConfirmed extends OrderMail
             'adjustments' => $this->adjustmentRows($page),
             'total' => $page->money($this->order->grand_total_cents, $this->order->currency),
             'addressLines' => $this->addressLines($page),
+            'isDemoStore' => $this->order->store->is_demo,
         ]);
     }
 

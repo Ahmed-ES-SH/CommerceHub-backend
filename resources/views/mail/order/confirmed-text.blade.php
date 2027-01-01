@@ -1,6 +1,10 @@
 {!! __('order_mail.confirmed.heading') !!}
 
 {!! __('order_mail.confirmed.intro', ['name' => $greetingName, 'store' => $storeName]) !!}
+@if ($isDemoStore)
+
+{!! __('order_mail.confirmed.demo_store') !!}
+@endif
 
 {!! __('order_mail.see_order') !!}: {!! $orderUrl !!}
 

@@ -24,7 +24,7 @@ describe('US1 AC3 FR-022 checkout quote', function () {
 
         $this->getJson("/api/checkout/{$store->slug}/quote?subtotal_cents=1&grand_total_cents=1")
             ->assertOk()
-            ->assertJsonPath('data.store', ['id' => $store->id, 'slug' => $store->slug, 'name' => $store->name, 'can_sell' => true])
+            ->assertJsonPath('data.store', ['id' => $store->id, 'slug' => $store->slug, 'name' => $store->name, 'can_sell' => true, 'is_demo' => false])
             ->assertJsonCount(1, 'data.items')
             ->assertJsonPath('data.items.0.variant_id', $variant->id)
             ->assertJsonPath('data.items.0.unit_price_cents', 14000)
@@ -37,6 +37,15 @@ describe('US1 AC3 FR-022 checkout quote', function () {
                 'tax_cents' => 3920,
                 'grand_total_cents' => 33420,
             ]);
+    });
+
+    it('says that the store is the demo store', function () {
+        $shopper = User::factory()->create();
+        $store = Store::factory()->sellable()->create(['is_demo' => true]);
+        variantInCartOf($shopper, $store, stock: 10, quantity: 1);
+        Sanctum::actingAs($shopper);
+
+        $this->getJson("/api/checkout/{$store->slug}/quote")->assertOk()->assertJsonPath('data.store.is_demo', true);
     });
 
     it('prices the whole saved quantity, unlike the cart, when less is available', function () {

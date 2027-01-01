@@ -58,6 +58,7 @@ return [
         'preview' => ':store has your order. You paid :amount.',
         'heading' => 'Your order is confirmed',
         'intro' => 'Thanks, :name. :store has your order and will pack it for shipping.',
+        'demo_store' => 'This is the demo store. Its orders are deleted every night.',
         'steps' => [
             'pack' => ['title' => ':store packs your order', 'text' => 'It gets the items above ready to send.', 'line' => ':store packs your order.'],
             'ship' => ['title' => ':store ships it', 'text' => 'It goes to the address above.', 'line' => ':store ships it to the address above.'],

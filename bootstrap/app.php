@@ -1,10 +1,10 @@
 <?php
 
-use App\Http\Middleware\BlockDemoMutations;
 use App\Http\Middleware\EnsurePlatformAdmin;
 use App\Http\Middleware\EnsureSameStore;
 use App\Http\Middleware\EnsureStoreWritable;
 use App\Http\Middleware\EnsureVendor;
+use App\Http\Middleware\RestrictDemoAccount;
 use App\Http\Middleware\TrustBffClient;
 use App\Support\ApiErrorResponse;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
@@ -25,7 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'bff' => TrustBffClient::class,
             'vendor' => EnsureVendor::class,
             'admin' => EnsurePlatformAdmin::class,
-            'demo.readonly' => BlockDemoMutations::class,
+            'demo.restrict' => RestrictDemoAccount::class,
             'store.writable' => EnsureStoreWritable::class,
             'store.same' => EnsureSameStore::class,
         ]);
@@ -34,15 +34,16 @@ return Application::configure(basePath: dirname(__DIR__))
         // JSON fails on the missing `login` route instead of getting a 401.
         $middleware->redirectGuestsTo(null);
 
-        // The BFF check comes before authentication and throttling (which needs the client IP), and
-        // the store must be bound (EnsureVendor, after authentication) before EnsureStoreWritable
-        // reads it. The demo block follows the admin check and, like it, comes before route model
-        // binding, so it refuses a change whatever record the request names.
+        // The BFF check comes before authentication and throttling (which needs the client IP). The
+        // demo restrictions follow authentication: they come before route model binding and the
+        // store checks, so a demo login is refused whatever record the request names, and before
+        // throttling, so a refused request uses no attempt. The store must be bound (EnsureVendor)
+        // before EnsureStoreWritable reads it.
         $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: TrustBffClient::class);
-        $middleware->appendToPriorityList(after: AuthenticatesRequests::class, append: EnsureVendor::class);
+        $middleware->appendToPriorityList(after: AuthenticatesRequests::class, append: RestrictDemoAccount::class);
+        $middleware->appendToPriorityList(after: RestrictDemoAccount::class, append: EnsureVendor::class);
         $middleware->appendToPriorityList(after: EnsureVendor::class, append: EnsurePlatformAdmin::class);
         $middleware->appendToPriorityList(after: EnsurePlatformAdmin::class, append: EnsureStoreWritable::class);
-        $middleware->appendToPriorityList(after: EnsurePlatformAdmin::class, append: BlockDemoMutations::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

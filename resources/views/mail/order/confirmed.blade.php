@@ -8,6 +8,9 @@
     @component('mail.partials.band', ['background' => '#2234c9', 'color' => '#ffffff', 'padding' => '32px 20px'])
         @include('mail.partials.title', ['title' => __('order_mail.confirmed.heading')])
         <p style="margin: 0 0 16px; color: #ffffff;">{{ $page->line('order_mail.confirmed.intro', ['name' => $greetingName, 'store' => $storeName]) }}</p>
+        @if ($isDemoStore)
+            <p style="margin: 0 0 16px; color: #ffffff; font-weight: bold;">{{ __('order_mail.confirmed.demo_store') }}</p>
+        @endif
         @include('mail.partials.button', ['url' => $orderUrl, 'text' => __('order_mail.see_order'), 'background' => '#ffc531', 'color' => '#1b1a3a'])
     @endcomponent
 
