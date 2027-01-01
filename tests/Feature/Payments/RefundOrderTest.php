@@ -2,7 +2,12 @@
 
 use App\Domain\Alerts\Enums\AdminAlertType;
 use App\Domain\Alerts\Models\AdminAlert;
+use App\Domain\Catalog\Models\ProductVariant;
+use App\Domain\Inventory\Actions\CommitStock;
+use App\Domain\Ledger\Actions\RecordSaleCredit;
 use App\Domain\Ledger\Models\VendorLedgerEntry;
+use App\Domain\Orders\Actions\TransitionOrder;
+use App\Domain\Orders\Data\OrderTransition;
 use App\Domain\Orders\Enums\OrderActorType;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\OrderStatusReason;
@@ -15,9 +20,13 @@ use App\Domain\Payments\Enums\PaymentEventOutcome;
 use App\Domain\Payments\Jobs\RefundOrder;
 use App\Domain\Payments\Models\PaymentEvent;
 use App\Domain\Payments\StripeGateway;
+use App\Domain\Stores\Models\Store;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\Sanctum;
 use Mockery\MockInterface;
 
 /*
@@ -402,5 +411,123 @@ describe('a refund that does not count for the order', function () {
 
         expectIgnoredWithError($event);
         expect($order->fresh()->getAttributes())->toBe($waiting);
+    });
+});
+
+/**
+ * A paid order as the demo's sample data has it: confirmed, its stock taken and its store credited, but
+ * with no payment at Stripe. In another store the same is an order that lost its payment id.
+ */
+function orderWithoutPayment(bool $isDemoStore = true): Order
+{
+    $order = reservedOrder([
+        'store_id' => Store::factory()->sellable()->state(['is_demo' => $isDemoStore]),
+        'stripe_checkout_session_id' => null,
+        'checkout_url' => null,
+    ]);
+    app(CommitStock::class)->handle($order);
+    app(TransitionOrder::class)->handle($order, new OrderTransition(
+        status: OrderStatus::Confirmed,
+        paymentStatus: PaymentStatus::Paid,
+        actorType: OrderActorType::Stripe,
+    ));
+    app(RecordSaleCredit::class)->handle($order);
+
+    return $order->refresh();
+}
+
+function cancelByShopper(Order $order): TestResponse
+{
+    Sanctum::actingAs($order->user);
+
+    return test()->postJson("/api/orders/{$order->number}/cancel");
+}
+
+describe('cancelling a sample order of the demo store', function () {
+    it('marks it refunded by the system, without Stripe, an email or an alert', function (
+        Closure $cancel,
+        OrderActorType $side,
+    ) {
+        $this->freezeSecond();
+        Mail::fake();
+        $order = orderWithoutPayment();
+        expectNoRefundRequest();
+
+        $cancel($order)->assertOk();
+
+        expect($order->fresh())
+            ->status->toBe(OrderStatus::Cancelled)
+            ->payment_status->toBe(PaymentStatus::Refunded)
+            ->stripe_refund_id->toBeNull()
+            ->refunded_at->toEqual(now());
+        expect(OrderStatusChange::query()->where('order_id', $order->id)->orderBy('id')->get()
+            ->map(fn (OrderStatusChange $change): array => [$change->to_value, $change->actor_type])->all())
+            ->toBe([
+                ['confirmed', OrderActorType::Stripe],
+                ['paid', OrderActorType::Stripe],
+                ['cancelled', $side],
+                ['refund_pending', $side],
+                ['refunded', OrderActorType::System],
+            ]);
+        expect(ProductVariant::query()->find($order->items()->value('variant_id')))->on_hand->toBe(5)->reserved->toBe(0);
+        expect(VendorLedgerEntry::query()->orderBy('id')->pluck('amount_cents')->all())->toBe([12400, -12400]);
+        expect(AdminAlert::query()->count())->toBe(0);
+        Mail::assertNothingOutgoing();
+    })->with([
+        'by the shopper' => [fn (Order $order) => cancelByShopper($order), OrderActorType::Customer],
+        'by the seller' => [
+            function (Order $order): TestResponse {
+                actingAsSellerOf($order->store);
+
+                return test()->postJson("/api/vendor/orders/{$order->number}/cancel");
+            },
+            OrderActorType::Vendor,
+        ],
+    ]);
+
+    it('changes nothing when the job runs again', function () {
+        $order = orderWithoutPayment();
+        expectNoRefundRequest();
+        cancelByShopper($order)->assertOk();
+        $refunded = $order->fresh()->getAttributes();
+        $historyCount = OrderStatusChange::query()->count();
+        $this->travel(1)->hours();
+
+        (new RefundOrder($order->fresh()))->handle(app(StripeGateway::class));
+
+        expect($order->fresh()->getAttributes())->toBe($refunded)
+            ->and(OrderStatusChange::query()->count())->toBe($historyCount);
+    });
+
+    it('still refunds a real purchase in the demo store through Stripe', function () {
+        $order = reservedOrder(['store_id' => Store::factory()->sellable()->state(['is_demo' => true])]);
+        deliverPaidSession($order);
+        whenStripeIsAskedToRefund(fn (): string => 're_ours');
+
+        cancelByShopper($order->refresh())->assertOk();
+
+        expect($order->fresh())
+            ->payment_status->toBe(PaymentStatus::RefundPending)
+            ->stripe_refund_id->toBe('re_ours')
+            ->refunded_at->toBeNull();
+    });
+
+    it('never marks another store\'s order without a payment id refunded, so it keeps failing and alerts', function () {
+        config(['queue.default' => 'database']);
+        $order = orderWithoutPayment(isDemoStore: false);
+        expectNoRefundRequest();
+        cancelByShopper($order)->assertOk();
+
+        // The queue also holds the refresh of the store's pages, so it takes more runs than the 5 tries.
+        for ($run = 1; $run <= 10 && DB::table('jobs')->exists(); $run++) {
+            $this->artisan('queue:work', ['--once' => true]);
+            $this->travel(3)->minutes();
+        }
+
+        expect($order->fresh())
+            ->payment_status->toBe(PaymentStatus::RefundPending)
+            ->refunded_at->toBeNull();
+        expect(DB::table('failed_jobs')->count())->toBe(1)
+            ->and(AdminAlert::query()->sole()->type)->toBe(AdminAlertType::RefundFailed);
     });
 });

@@ -61,6 +61,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Demo
+    |--------------------------------------------------------------------------
+    |
+    | Whether the three public demo logins work. DEMO_ENABLED is "true" or "false"; missing or blank
+    | means on when APP_ENV is local and off elsewhere. The frontend reads its own DEMO_ENABLED the
+    | same way, and the two must agree.
+    |
+    */
+
+    'demo' => [
+        'enabled' => filled(env('DEMO_ENABLED')) ? env('DEMO_ENABLED') === true : env('APP_ENV') === 'local',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Catalog
     |--------------------------------------------------------------------------
     */

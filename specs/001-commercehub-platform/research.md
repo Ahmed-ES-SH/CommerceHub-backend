@@ -154,8 +154,9 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
   License, no API key). The seeder downloads each once and runs it through `ImageProcessor`, so the
   DB keeps `products/{store_id}/{uuid}` keys as schema v5 requires (`product_images_object_key_check`).
   Keys use a deterministic UUIDv5 of store id, product slug and source URL (FR-013's random names
-  apply to vendor uploads) so re-seeding and `demo:reset` reuse stored
-  objects without network calls. Locally the images disk is `public`; production uses `r2`.
+  apply to vendor uploads) so re-seeding reuses stored objects without network calls. The demo
+  store's photos are files in the repository, written under new names by each `demo:reset` (R17).
+  Locally the images disk is `public`; production uses `r2`.
   Vendors keep uploading their own images and logos.
 - **Rationale**: matches spec §6.1 and §6.1.1; the DB CHECKs verify key shape.
 
@@ -216,11 +217,24 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
 
 ## R17. Demo reset
 
-- **Decision**: command `demo:reset` scheduled daily at 03:00 UTC with `withoutOverlapping()`:
-  pause queue processing (verify `queue:pause`/`queue:continue` exist in Laravel 13; fallback:
-  a cache flag that queue middleware checks), delete queued jobs tagged with demo order/store ids,
-  restore demo data in one transaction from `DemoSeeder` (delete demo-owned rows, re-seed), resume
-  workers, dispatch revalidation for the demo store and home tags.
+- **Decision**: command `demo:reset`, scheduled daily at 03:07 UTC (two payment commands run at
+  03:00). While no run has succeeded since 03:00, it is tried again at 04:07 and 05:07; by then every
+  open payment page has expired. The time of the last success is kept in the cache, so a run that died
+  counts as failed. One run at a time. It never runs by itself locally.
+  - Closes the Stripe pages of unpaid orders first, outside any transaction, and asks for the refunds
+    that still wait, which would be lost with their orders. A refund Stripe refuses is logged and does
+    not block the reset.
+  - Starts over, three tries at most, after a deadlock or when shoppers added an order or made a
+    refund due while it ran.
+  - Locks the orders' Stripe events, then the orders, then the store, the same order as payments, in
+    the transaction that deletes and writes the demo store's data (data-model.md §Demo reset).
+  - Does not pause the queue and deletes no queued job: jobs that hold an order have
+    `DeleteWhenMissingModels` and end quietly when it is gone.
+  - Payment pages of the orders it can delete carry a mark in their Stripe metadata. A late event with
+    the mark and no order is ignored without an alert.
+- **Why no pause** (owner decision D8, 2026-12-29; replaces US-DEMO-03 and spec 3.2 on this point): a
+  pause would also hold up real refunds and emails, doesn't stop a job that is already running, and
+  keeps a payment waiting that the reset needs settled. Row locks do the work instead.
 
 ## R18. Email
 

@@ -207,6 +207,20 @@ describe('the order confirmation', function () {
         expectMailAppSafe($email);
     });
 
+    it('says in both parts that the demo store deletes its orders, and no other store does', function (string $language, bool $isDemoStore, string $line) {
+        $store = copperKettle(['is_demo' => $isDemoStore]);
+
+        $email = confirmationOf(orderOf(User::factory()->create(['locale' => $language]), ['store_id' => $store->id]));
+
+        expect(str_contains($email->getTextBody(), $line))->toBe($isDemoStore)
+            ->and(str_contains(visibleText($email), $line))->toBe($isDemoStore);
+    })->with([
+        'demo store, English' => ['en', true, 'This is the demo store. Its orders are deleted every night.'],
+        'demo store, Arabic' => ['ar', true, 'هذا هو المتجر التجريبي. تُحذف طلباته كل ليلة.'],
+        'another store, English' => ['en', false, 'This is the demo store.'],
+        'another store, Arabic' => ['ar', false, 'هذا هو المتجر التجريبي.'],
+    ]);
+
     it('shows every line of a long order and stays short enough for Gmail', function () {
         $order = orderOf(User::factory()->create());
         OrderItem::factory()->count(39)->for($order)->sequence(fn ($line) => ['product_name' => "Bowl number {$line->index}"])->create();

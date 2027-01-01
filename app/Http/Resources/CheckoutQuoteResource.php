@@ -24,6 +24,7 @@ class CheckoutQuoteResource extends JsonResource
                 'slug' => $store->slug,
                 'name' => $store->name,
                 'can_sell' => $store->canSell(),
+                'is_demo' => $store->is_demo,
             ],
             'items' => CartLineResource::collection($this->resource->cart->lines),
             'totals' => $this->resource->totals->amounts(),

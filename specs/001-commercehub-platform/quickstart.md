@@ -38,19 +38,19 @@ docker compose exec api php artisan migrate:fresh --seed
 ```
 
 ```powershell
+docker compose exec api php artisan db:seed --class=DemoAccountsSeeder
+```
+
+```powershell
 stripe listen --forward-to localhost:8000/api/webhooks/stripe
 ```
 
-Expected: migrations create all schema v6 objects; the seeder creates categories, the three demo
-accounts and the active demo store.
-
-Until that seeder is complete (T164), create the three login-page accounts and the vendor's active
-store with the command below. It refuses to run outside local and testing, because the passwords are
-public and not every demo limit is built yet (T162, T224):
-
-```powershell
-docker compose exec api php artisan db:seed --class=DemoAccountsSeeder
-```
+Expected: migrations create all schema v6 objects; `--seed` creates the categories and the sample
+stores; `DemoAccountsSeeder` writes the three demo accounts and the demo store with its sample data
+([data-model.md](data-model.md) §Demo reset). It needs the categories, and running it again replaces
+what the demo store holds. It refuses to run outside local and testing, because the passwords are
+public; online, `demo:reset` does the first fill. The three logins work while `DEMO_ENABLED` is on,
+which is the default when `APP_ENV` is `local`.
 
 ## Automated checks (run before landing any change)
 
@@ -93,7 +93,7 @@ API alone. Endpoints are in [contracts/](contracts/README.md).
 | 7 | US5 late payment | Run `tests/Database/LatePaymentRefundTest` scenario via a feature test that replays `checkout.session.completed` for an expired order 3 times | Order stays `expired`, payment `refund_pending`, one refund job, one open alert |
 | 8 | US6 suspension | Admin suspends a store with a pending and a paid order | Storefront `404 STORE_UNAVAILABLE`; pending order `expired`/`STORE_SUSPENDED`; vendor product edit and order cancel `403 STORE_NOT_WRITABLE`; fulfillment update still works |
 | 9 | US6 alerts | Resolve the alert from scenario 7 with a note | Alert resolved, count drops |
-| 10 | US7 demo | Log in as demo admin and approve any store; as demo vendor change password; register a normal user and open the users list as demo admin; run `php artisan demo:reset` | `403 DEMO_READ_ONLY`; `403 DEMO_RESTRICTED`; the new user's name and email are hidden; demo data back to seed |
+| 10 | US7 demo | Log in as demo admin and approve any store; as demo vendor change password, then add a product photo; register a normal user and open the users list as demo admin; run `php artisan demo:reset`; set `DEMO_ENABLED=false` and sign in as a demo account | `403 DEMO_READ_ONLY`; `403 DEMO_RESTRICTED` twice; the new user's name and email are hidden; demo data back to seed; the same answer as a wrong password |
 | 11 | IDOR | As vendor B request vendor A's product, order, coupon and page draft ids, then export subscribers | Every id request `404 NOT_FOUND`; the file holds only vendor B's subscribers |
 | 12 | US9–13 (Phase 2) | Cancel a paid order as customer; create and race a coupon with limit 1; publish a draft page; nominate and approve a featured product; subscribe twice and unsubscribe | One `refund_debit` at once, refund flow `refund_pending → refunded`, restock once; exactly one coupon use; only that store revalidated; featured on home; both subscribes `202`; unsubscribe succeeds |
 | 13 | Language and emails (US-I18N-06, FR-EM-1) | With the `queue` service up: register with `Accept-Language: ar`; change `locale` with `PATCH /api/me`; pay an order, cancel it and let Stripe confirm the refund; as admin approve one waiting store and reject another | `users.locale` follows; Mailpit (<http://localhost:8025>) has one email for the payment, the refund, the approval and the rejection, each in the recipient's language with an HTML and a text part; the cancellation itself sends none |

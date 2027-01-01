@@ -120,4 +120,12 @@ class User extends Authenticatable implements HasLocalePreference
     {
         return $this->is_platform_admin;
     }
+
+    /**
+     * One of the three demo logins while DEMO_ENABLED is off: it can't sign in or use its tokens.
+     */
+    public function isSwitchedOffDemoLogin(): bool
+    {
+        return $this->demo_role !== null && ! config('commerce.demo.enabled');
+    }
 }

@@ -62,7 +62,10 @@ class RefundUpdated implements PaymentEventHandler
         $order = Order::query()->lockForUpdate()->find($paymentEvent->order_id);
 
         if ($order === null) {
-            throw new PaymentEventNotApplicable("Refund {$refund['id']} belongs to no known order.");
+            throw new PaymentEventNotApplicable(
+                "Refund {$refund['id']} belongs to no known order.",
+                isExpected: $paymentEvent->isMarkedForDemoReset(),
+            );
         }
 
         $isForItsPayment = $order->stripe_payment_intent_id !== null

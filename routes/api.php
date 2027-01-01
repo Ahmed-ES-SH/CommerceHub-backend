@@ -86,8 +86,8 @@ Route::middleware('bff')->name('public.')->group(function () {
     Route::post('newsletter/unsubscribe', [NewsletterController::class, 'unsubscribe'])->middleware('throttle:unsubscribe')->name('newsletter.unsubscribe');
 });
 
-// Customer: any logged-in user
-Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(function () {
+// Customer: any logged-in user; demo logins are limited (RestrictDemoAccount)
+Route::middleware(['bff', 'auth:sanctum', 'demo.restrict', 'throttle:authenticated'])->group(function () {
     Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
     Route::post('auth/email/code', [EmailCodeController::class, 'send'])->middleware('throttle:email-code')->name('auth.email.code');
     Route::post('auth/email/confirm', [EmailCodeController::class, 'confirm'])->name('auth.email.confirm');
@@ -173,8 +173,8 @@ Route::middleware(['bff', 'auth:sanctum', 'throttle:authenticated'])->group(func
         Route::post('orders/{number}/cancel', [VendorOrderController::class, 'cancel'])->name('orders.cancel');
     });
 
-    // Admin: platform admins only; demo accounts can only read
-    Route::middleware(['admin', 'demo.readonly'])->prefix('admin')->name('admin.')->group(function () {
+    // Admin: platform admins only
+    Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
         Route::get('categories', [CategoryController::class, 'index'])->name('categories.index');
         Route::post('categories', [CategoryController::class, 'store'])->name('categories.store');
         Route::patch('categories/{category}', [CategoryController::class, 'update'])->whereNumber('category')->name('categories.update');

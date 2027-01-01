@@ -164,6 +164,38 @@ class Order extends Model
     }
 
     /**
+     * A payment to give back for which Stripe has named no refund yet.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function awaitingRefundRequest(Builder $query): void
+    {
+        $query->where('payment_status', PaymentStatus::RefundPending)
+            ->whereNotNull('stripe_payment_intent_id')
+            ->whereNull('stripe_refund_id');
+    }
+
+    /**
+     * The same question about this order as it was read.
+     */
+    public function awaitsRefundRequest(): bool
+    {
+        return $this->payment_status === PaymentStatus::RefundPending
+            && $this->stripe_payment_intent_id !== null
+            && $this->stripe_refund_id === null;
+    }
+
+    /**
+     * Whether the nightly demo reset may delete the order: it is of the demo store, or a demo login placed
+     * it. The reset keeps a demo login's order in a real seller's store.
+     */
+    public function mayBeDeletedByDemoReset(): bool
+    {
+        return $this->store->is_demo || $this->user->demo_role !== null;
+    }
+
+    /**
      * The payment page while the order can still be paid, otherwise null.
      */
     public function payableCheckoutUrl(): ?string

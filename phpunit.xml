@@ -36,6 +36,8 @@
         <env name="DB_HOST" value="postgres"/>
         <env name="DB_USERNAME" value="commercehub"/>
         <env name="DB_PASSWORD" value="commercehub"/>
+        <!-- On, whatever the local .env says. PHPUnit would turn a bare "true" into "1". -->
+        <env name="DEMO_ENABLED" value="(true)"/>
         <env name="FRONTEND_URL" value="https://shop.test"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="NEXT_REVALIDATE_URL" value=""/>

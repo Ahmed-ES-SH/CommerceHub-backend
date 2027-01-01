@@ -2,29 +2,22 @@
 
 use App\Domain\Identity\Models\User;
 use App\Domain\Newsletter\Models\NewsletterSubscriber;
-use App\Domain\StorePages\Support\DefaultPage;
-use App\Domain\Stores\Actions\ChangeStoreStatus;
-use App\Domain\Stores\Enums\StoreActorType;
 use App\Domain\Stores\Enums\StoreStatus;
 use App\Domain\Stores\Models\Store;
-use App\Support\Jobs\RevalidateStorefront;
 use Database\Seeders\DemoAccountsSeeder;
-use Illuminate\Support\Facades\Queue;
-use Laravel\Sanctum\Sanctum;
+
+require_once __DIR__.'/../Demo/RestoreDemoHelpers.php';
 
 /*
  * The three shared accounts shown on the frontend login page (US-DEMO-01 AC1). Their passwords are
- * public, so they may exist only on developer machines until the demo restrictions are built.
+ * public, so the seeder runs only on developer machines. What it writes besides them is covered by
+ * the RestoreDemo tests.
  */
 
-function demoVendor(): User
-{
-    return User::query()->where('email', 'vendor@commercehub.test')->sole();
-}
-
 describe('US-DEMO-01 demo accounts', function () {
+    beforeEach(fn () => prepareDemo());
+
     it('lets each account log in with the credentials on the login page', function (string $role, string $password, bool $isAdmin, ?string $storeStatus) {
-        Queue::fake([RevalidateStorefront::class]);
         $this->seed(DemoAccountsSeeder::class);
 
         $this->postJson('/api/auth/login', ['email' => "{$role}@commercehub.test", 'password' => $password])
@@ -40,22 +33,21 @@ describe('US-DEMO-01 demo accounts', function () {
     ]);
 
     it('creates nothing new on a second run and restores a changed password', function () {
-        Queue::fake([RevalidateStorefront::class]);
         $this->seed(DemoAccountsSeeder::class);
         User::query()->where('email', 'customer@commercehub.test')->sole()->update(['password' => 'changed-password']);
 
         $this->seed(DemoAccountsSeeder::class);
 
-        expect(User::query()->count())->toBe(3)
+        // The three logins and the six buyers of the sample orders.
+        expect(User::query()->count())->toBe(9)
             ->and(Store::query()->sole()->is_demo)->toBeTrue();
         $this->postJson('/api/auth/login', ['email' => 'customer@commercehub.test', 'password' => 'demo-customer-1'])->assertOk();
     });
 
     it('reactivates a suspended demo store', function () {
-        Queue::fake([RevalidateStorefront::class]);
         $this->seed(DemoAccountsSeeder::class);
         $store = Store::query()->sole();
-        app(ChangeStoreStatus::class)->handle($store, StoreStatus::Suspended, StoreActorType::System, reason: 'Policy review');
+        suspendStore($store);
 
         $this->seed(DemoAccountsSeeder::class);
 
@@ -63,11 +55,9 @@ describe('US-DEMO-01 demo accounts', function () {
     });
 
     it('gives the demo store sample subscribers and a Newsletter section', function () {
-        Queue::fake([RevalidateStorefront::class]);
-
         $this->seed(DemoAccountsSeeder::class);
 
-        Sanctum::actingAs(demoVendor());
+        actingAsDemo('vendor');
         $list = $this->getJson('/api/vendor/newsletter-subscribers?per_page=100')
             ->assertOk()
             ->assertJsonPath('meta.total_all', 12)
@@ -76,40 +66,31 @@ describe('US-DEMO-01 demo accounts', function () {
             ->and(array_unique($list->json('data.*.subscribed_at')))->toHaveCount(12);
         $this->getJson('/api/stores/demo-store')
             ->assertOk()
-            ->assertJsonPath('data.page.sections.*.type', ['hero', 'product_grid', 'newsletter_cta']);
+            ->assertJsonPath('data.page.sections.4.type', 'newsletter_cta');
     });
 
-    it('brings the sample subscribers back without doubles and keeps the others', function () {
-        Queue::fake([RevalidateStorefront::class]);
+    it('brings the sample subscribers back and drops the others', function () {
         $this->seed(DemoAccountsSeeder::class);
         $store = Store::query()->sole();
-        $sample = $store->newsletterSubscribers()->firstOrFail();
-        $sample->update(['unsubscribed_at' => now()]);
+        $store->newsletterSubscribers()->firstOrFail()->update(['unsubscribed_at' => now()]);
         NewsletterSubscriber::factory()->for($store)->create(['email' => 'visitor@example.com']);
 
         $this->seed(DemoAccountsSeeder::class);
 
-        expect($store->newsletterSubscribers()->active()->count())->toBe(13)
-            ->and($store->newsletterSubscribers()->count())->toBe(13)
-            ->and($store->page->published_sections)->toHaveCount(3);
+        expect($store->newsletterSubscribers()->active()->count())->toBe(12)
+            ->and($store->newsletterSubscribers()->count())->toBe(12)
+            ->and($store->newsletterSubscribers()->where('email', 'visitor@example.com')->exists())->toBeFalse();
     });
 
-    it('leaves a store page that someone changed', function (string $changed) {
-        Queue::fake([RevalidateStorefront::class]);
+    it('puts back a store page that someone changed', function (string $changed) {
         $this->seed(DemoAccountsSeeder::class);
         $store = Store::query()->sole();
-        $default = DefaultPage::sections($store->name, $store->description);
-        $store->page->update([
-            'draft_sections' => $default,
-            'published_sections' => $default,
-            $changed => [pageSection('banner', ['text' => 'Closed on Friday'])],
-        ]);
-        $page = $store->page->fresh();
+        $store->page->update([$changed => [pageSection('banner', ['text' => 'Closed on Friday'])]]);
 
         $this->seed(DemoAccountsSeeder::class);
 
-        expect($page->fresh()->only(['draft_sections', 'published_sections', 'draft_version']))
-            ->toEqual($page->only(['draft_sections', 'published_sections', 'draft_version']));
+        expect(array_column($store->page->fresh()->{$changed}, 'type'))
+            ->toBe(['hero', 'featured_products', 'text_image', 'product_grid', 'newsletter_cta']);
     })->with(['only the draft' => ['draft_sections'], 'only the published page' => ['published_sections']]);
 
     it('refuses to run outside local and testing, even with --force', function (string $environment) {

@@ -4,11 +4,14 @@ namespace App\Domain\Payments\Models;
 
 use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Enums\PaymentEventOutcome;
+use App\Domain\Payments\StripeGateway;
 use App\Domain\Stores\Models\Store;
 use Database\Factories\PaymentEventFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Attributes\WithoutTimestamps;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -54,11 +57,30 @@ class PaymentEvent extends Model
     }
 
     /**
+     * The events that still have something to do, the ones isFinished() says no to.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function unfinished(Builder $query): void
+    {
+        $query->whereNull('outcome')->orWhere('outcome', PaymentEventOutcome::Failed);
+    }
+
+    /**
      * Whether a Checkout Session event says that the shopper's money arrived.
      */
     public function reportsPayment(): bool
     {
         return ($this->payload['data']['object']['payment_status'] ?? null) === Session::PAYMENT_STATUS_PAID;
+    }
+
+    /**
+     * Whether the event is about an order that the demo reset may delete, so finding no order is expected.
+     */
+    public function isMarkedForDemoReset(): bool
+    {
+        return isset($this->payload['data']['object']['metadata'][StripeGateway::DemoResetMark]);
     }
 
     /**

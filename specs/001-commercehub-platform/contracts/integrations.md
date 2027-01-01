@@ -19,8 +19,9 @@ There is one Stripe account and no Stripe Connect (owner decision 2026-12-09, re
 
 **Handlers** (each a state-machine transition). A handler reads the order's state first; an event that
 does not fit it gets `outcome = ignored`. Expected ones are logged as info: repeats, such as an ending for an
-order that has already ended or is confirmed, a completed session that is not paid, and a refund event that
-arrives after a later one. Any other event that a handler ignores is logged as an error.
+order that has already ended or is confirmed, a completed session that is not paid, a refund event that
+arrives after a later one, and an event with the demo reset mark whose order is gone. Any other event
+that a handler ignores is logged as an error.
 
 | Event | Effect | IDs |
 |---|---|---|
@@ -42,9 +43,17 @@ arrives after a later one. Any other event that a handler ignores is logged as a
 Order lookup: Checkout Session `metadata.order_id` (set at creation) and
 `client_reference_id = order number`; refunds by `metadata.order_id`, then by payment intent.
 
+- **Orders the demo reset may delete** (the demo store's, and those placed by a demo login): the Checkout
+  Session, its PaymentIntent and the refund request carry `metadata.demo_reset = "1"` next to `order_id`.
+  Other orders send `order_id` alone. An event with the mark whose order is gone is ignored as expected:
+  logged as info, no alert, no retry, also when it reports a payment. While the order exists, the mark
+  changes nothing. A refund made by hand in Stripe carries no mark. An event that arrives while the
+  reset is deleting its order is stored once the order is gone, with no order and no store, and that same
+  delivery is answered `200`.
 - A Checkout Session event of another session than the order's own `stripe_checkout_session_id` (also when
   the order has none saved), or of no known order, is ignored. If that session was paid, it also raises a
-  `webhook_processing_failed` alert, with the order when it is known.
+  `webhook_processing_failed` alert, with the order when it is known (not for a marked event without an
+  order, see above).
 - A refund counts only for the order's own `stripe_payment_intent_id`. The first one that counts is saved as
   `stripe_refund_id`; from then on only its events change the order. Before that, the order must be in
   `refund_pending`, and the refund must be ours (`metadata.order_id`) or made by hand in Stripe.
@@ -63,8 +72,8 @@ never overwrites an event that another try has already finished (`processed` or 
 | Call | Idempotency key | Called from | Never inside a transaction |
 |---|---|---|---|
 | Create Checkout Session | `checkout-order-{id}` | `StartCheckout` after commit | ✓ |
-| Expire Checkout Session | `expire-session-{order id}-{random}`, new for each attempt | abandon, replace, suspend, `orders:expire-stale` | ✓ |
-| Create refund (full amount) | `refund-order-{id}` | `RefundOrder` queued job | ✓ |
+| Expire Checkout Session | `expire-session-{order id}-{random}`, new for each attempt | abandon, replace, suspend, `orders:expire-stale`, `demo:reset` | ✓ |
+| Create refund (full amount) | `refund-order-{id}` | `RefundOrder` queued job; `demo:reset` for a refund still waiting | ✓ |
 
 - **Keys:** Stripe repeats the saved answer of a key, errors included, for at least 24 hours. Opening a
   session and refunding keep one fixed key per order, so a retry can never charge or refund twice.
@@ -89,7 +98,10 @@ never overwrites an event that another try has already finished (`processed` or 
   reactivation that event can still record `SESSION_EXPIRED`.
 - **`RefundOrder`** is sent after the commit and first checks that the order still needs a refund. When
   the request keeps failing, it raises a `refund_failed` alert and the order stays `refund_pending`,
-  because Stripe may have made the refund.
+  because Stripe may have made the refund. An order of the demo store without a payment (sample data) is
+  marked `refunded` without a call to Stripe, by the system and without an email.
+- **A queued job whose order is gone** (`ExpireSuspendedStoreOrder`, `RefundOrder`, the order emails) is
+  dropped without a failed job.
 
 ## Emails
 
@@ -104,6 +116,8 @@ Order and store emails (FR-EM-1). The account emails (reset link, code) are in
 | `StoreApproved` | an admin approves a `pending` store | the store's owner | for a reactivation, or a status set by the system or a seeder |
 | `StoreRejected` | an admin rejects a `pending` store | the store's owner | for a suspension, or a status set by the system or a seeder |
 
+- **The demo store** (`stores.is_demo`): its `OrderConfirmed` also says "This is the demo store. Its
+  orders are deleted every night.", in the recipient's language, in both parts. No other email changes.
 - **Versions of `OrderRefunded`**, by the reason in the order's history: `CUSTOMER_CANCELLED`,
   `VENDOR_CANCELLED`, `ADMIN_CANCELLED`, `ORDER_NOT_PAYABLE` and `AMOUNT_MISMATCH`. After a wrong amount,
   the refunded amount is what was paid, not the order's total.
@@ -137,7 +151,7 @@ retried 3 times, then logged; pages still refresh by the hourly fallback.
 
 | Schedule | Command / job | Purpose | IDs |
 |---|---|---|---|
-| daily 03:00 UTC | `demo:reset` | Restore demo data (research R17) | US-DEMO-03 |
+| daily 03:07 UTC; again at 04:07 and 05:07 while no run has succeeded since 03:00 | `demo:reset` | Put the demo data back ([data-model.md](../data-model.md) §Demo reset, research R17). Closes the open Stripe pages and asks for waiting refunds first; never two runs at once; does not pause the queue; not scheduled while `DEMO_ENABLED` is off or locally | US-DEMO-03 |
 | daily | `sanctum:prune-expired --hours=24` | Remove expired tokens | US-AUTH-01 AC3 |
 | daily | `model:prune` for `CartMerge` | Remove merge ids older than 30 days | US-CART-02 |
 | every 5 min | `orders:expire-stale` (safety net) | For pending orders past `reserved_until + 5 min`, oldest first, 100 at most: expire the Stripe session first, then release (no-op when the webhook already did). Never two runs at once (the lock ends after 15 min); one failure doesn't stop the rest. A session that is already complete while the order still waits leaves the order as it is and raises a `webhook_processing_failed` alert with the order | FR-IN-2 |

@@ -47,8 +47,10 @@ class OrderStatusChange extends Model
 
     /**
      * Which save wrote each change: the lowest id among the changes of that save. The changes of one
-     * save share their actor and their cause, a reason or a payment event; a change without a cause is
-     * a save of its own. Older saves gave each of their changes its own time, so the time can't tell.
+     * save share their actor and their cause, a reason or a payment event. Older saves gave each of
+     * their changes its own time, so there the time can't tell. Without a cause, changes are one save
+     * when they share the actor and the exact time, and only across axes: one save moves an axis once,
+     * so two steps of one axis are never joined.
      *
      * @param  iterable<self>  $history  one order's changes, lowest id first
      * @return array<int, int> keyed by change id
@@ -56,25 +58,37 @@ class OrderStatusChange extends Model
     public static function saveIds(iterable $history): array
     {
         $saveIds = [];
-        $firstIdOfCause = [];
+        $firstIds = [];
+        $stepsSoFar = [];
 
         foreach ($history as $change) {
-            if ($change->reason === null && $change->payment_event_id === null) {
-                $saveIds[$change->id] = $change->id;
+            $save = $change->saveSignature();
 
-                continue;
+            if ($change->reason === null && $change->payment_event_id === null) {
+                // The nth change of an axis at one moment belongs with the nth change of every other axis.
+                $moment = "{$save}|{$change->created_at->format('U.u')}";
+                $axisAtMoment = "{$moment}|{$change->axis->value}";
+                $stepsSoFar[$axisAtMoment] = ($stepsSoFar[$axisAtMoment] ?? 0) + 1;
+                $save = "{$moment}|{$stepsSoFar[$axisAtMoment]}";
             }
 
-            $cause = implode('|', [
-                $change->actor_type->value,
-                $change->actor_id,
-                $change->reason?->value,
-                $change->payment_event_id,
-            ]);
-            $saveIds[$change->id] = $firstIdOfCause[$cause] ??= $change->id;
+            $saveIds[$change->id] = $firstIds[$save] ??= $change->id;
         }
 
         return $saveIds;
+    }
+
+    /**
+     * Who made the change and why.
+     */
+    private function saveSignature(): string
+    {
+        return implode('|', [
+            $this->actor_type->value,
+            $this->actor_id,
+            $this->reason?->value,
+            $this->payment_event_id,
+        ]);
     }
 
     /**

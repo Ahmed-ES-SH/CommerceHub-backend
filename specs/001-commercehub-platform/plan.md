@@ -137,11 +137,11 @@ backend/
 │   │   ├── Newsletter/    # Subscriber, subscribe/unsubscribe, CSV export
 │   │   ├── Alerts/        # AdminAlert, RaiseAdminAlert, resolve
 │   │   ├── Reporting/     # Vendor and platform stats queries
-│   │   └── Demo/          # ResetDemoData action (command in Console/Commands), SandboxSession
+│   │   └── Demo/          # RestoreDemo, ResetDemo (command in Console/Commands), SandboxSession
 │   │       # each module: Actions/ Models/ Enums/ Policies/ Data/ Exceptions/ (Jobs/ Events/ when needed)
 │   ├── Http/
 │   │   ├── Controllers/Api/{Public,Customer,Vendor,Admin,Webhooks}/
-│   │   ├── Middleware/    # TrustBffClient, BlockDemoMutations, RestrictDemoAccount, EnsureStoreWritable, EnsureVendor, EnsurePlatformAdmin
+│   │   ├── Middleware/    # TrustBffClient, RestrictDemoAccount, EnsureStoreWritable, EnsureVendor, EnsurePlatformAdmin
 │   │   ├── Requests/      # Form Requests per endpoint
 │   │   └── Resources/     # API Resources per entity
 │   ├── Support/           # ErrorCode enum, ApiException, Money (round_half_up), ImageProcessor, Jobs/RevalidateStorefront, Jobs/DeleteStoredObjects
