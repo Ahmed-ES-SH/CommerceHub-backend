@@ -12,6 +12,7 @@ use App\Support\ErrorCode;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Attributes\Backoff;
+use Illuminate\Queue\Attributes\DeleteWhenMissingModels;
 use Illuminate\Queue\Attributes\Tries;
 
 /**
@@ -23,6 +24,7 @@ use Illuminate\Queue\Attributes\Tries;
  */
 #[Tries(5)]
 #[Backoff(10, 30, 60, 120)]
+#[DeleteWhenMissingModels]
 class ExpireSuspendedStoreOrder implements ShouldQueue
 {
     use Queueable;

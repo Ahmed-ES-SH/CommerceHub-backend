@@ -20,7 +20,10 @@ class LockSessionOrder
         $order = Order::query()->lockForUpdate()->find($paymentEvent->order_id);
 
         if ($order === null) {
-            throw new PaymentEventNotApplicable('The Checkout Session names no known order.');
+            throw new PaymentEventNotApplicable(
+                'The Checkout Session names no known order.',
+                isExpected: $paymentEvent->isMarkedForDemoReset(),
+            );
         }
 
         if (! $order->ownsCheckoutSession($paymentEvent->object_id)) {

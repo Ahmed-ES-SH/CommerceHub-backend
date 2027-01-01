@@ -19,6 +19,7 @@ final readonly class CheckoutSessionRequest
         public CarbonImmutable $expiresAt,
         public string $successUrl,
         public string $cancelUrl,
+        public bool $mayBeDeletedByDemoReset,
     ) {}
 
     public static function forOrder(Order $order, CheckoutPages $pages, string $paymentMethodConfigurationId): self
@@ -32,6 +33,7 @@ final readonly class CheckoutSessionRequest
             expiresAt: CarbonImmutable::now()->addMinutes(config('commerce.checkout_session_minutes')),
             successUrl: $pages->successUrl($order->number),
             cancelUrl: $pages->cancelUrl($order->number),
+            mayBeDeletedByDemoReset: $order->mayBeDeletedByDemoReset(),
         );
     }
 }

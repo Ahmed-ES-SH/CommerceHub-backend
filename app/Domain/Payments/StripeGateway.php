@@ -25,6 +25,11 @@ use Stripe\Webhook;
  */
 class StripeGateway
 {
+    /**
+     * The metadata key that marks the Stripe objects of an order that the demo reset may delete.
+     */
+    public const string DemoResetMark = 'demo_reset';
+
     public function __construct(private readonly StripeClient $stripe) {}
 
     /**
@@ -34,7 +39,7 @@ class StripeGateway
      */
     public function createCheckoutSession(CheckoutSessionRequest $request): array
     {
-        $orderMetadata = ['order_id' => (string) $request->orderId];
+        $orderMetadata = $this->orderMetadata($request);
 
         $session = $this->call(fn () => $this->stripe->checkout->sessions->create([
             'mode' => 'payment',
@@ -107,7 +112,7 @@ class StripeGateway
     {
         $refund = $this->call(fn () => $this->stripe->refunds->create([
             'payment_intent' => $request->paymentIntentId,
-            'metadata' => ['order_id' => (string) $request->orderId],
+            'metadata' => $this->orderMetadata($request),
         ], ['idempotency_key' => $request->idempotencyKey]));
 
         return $refund->id;
@@ -131,6 +136,16 @@ class StripeGateway
         } catch (SignatureVerificationException|UnexpectedValueException $exception) {
             throw new InvalidWebhookEvent($exception->getMessage(), previous: $exception);
         }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function orderMetadata(CheckoutSessionRequest|RefundRequest $request): array
+    {
+        $metadata = ['order_id' => (string) $request->orderId];
+
+        return $request->mayBeDeletedByDemoReset ? [...$metadata, self::DemoResetMark => '1'] : $metadata;
     }
 
     /**

@@ -2,11 +2,9 @@
 
 namespace App\Domain\Payments\Actions;
 
-use App\Domain\Payments\Enums\PaymentEventOutcome;
 use App\Domain\Payments\Jobs\ProcessPaymentEvent;
 use App\Domain\Payments\Models\PaymentEvent;
 use Carbon\CarbonInterface;
-use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Queues events again that never finished: their job was lost, or every try failed. The order's state does not
@@ -21,7 +19,7 @@ class RetryUnfinishedPaymentEvents
     {
         $unfinishedEvents = PaymentEvent::query()
             ->select('id')
-            ->where(fn (Builder $query) => $query->whereNull('outcome')->orWhere('outcome', PaymentEventOutcome::Failed))
+            ->unfinished()
             ->whereBetween('received_at', [$from, $until])
             ->lazyById();
 

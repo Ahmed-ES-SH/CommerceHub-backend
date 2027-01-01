@@ -13,6 +13,7 @@ final readonly class RefundRequest
         public string $idempotencyKey,
         public int $orderId,
         public string $paymentIntentId,
+        public bool $mayBeDeletedByDemoReset,
     ) {}
 
     public static function forOrder(Order $order): self
@@ -21,6 +22,7 @@ final readonly class RefundRequest
             idempotencyKey: "refund-order-{$order->id}",
             orderId: $order->id,
             paymentIntentId: $order->stripe_payment_intent_id,
+            mayBeDeletedByDemoReset: $order->mayBeDeletedByDemoReset(),
         );
     }
 }

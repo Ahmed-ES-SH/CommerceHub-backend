@@ -4,6 +4,7 @@ namespace App\Domain\Payments\Actions;
 
 use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Models\PaymentEvent;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Stripe\Event;
 use Stripe\Refund;
@@ -14,16 +15,36 @@ use Stripe\Refund;
  */
 class RecordPaymentEvent
 {
+    private const string FOREIGN_KEY_VIOLATION = '23503';
+
     /**
      * Returns the stored row, the existing one on a redelivery, so the caller can see whether
-     * it still waits for processing.
+     * it still waits for processing. Call it outside a transaction, which a refused insert would abort.
      */
     public function handle(Event $event): PaymentEvent
     {
         $payload = $event->toArray();
-        PaymentEvent::query()->insertOrIgnore($this->rowFor($payload));
+
+        try {
+            $this->insertUnlessStored($payload);
+        } catch (QueryException $exception) {
+            if ($exception->getCode() !== self::FOREIGN_KEY_VIOLATION) {
+                throw $exception;
+            }
+
+            // The demo reset deleted the order after it was looked up. This time none is found.
+            $this->insertUnlessStored($payload);
+        }
 
         return PaymentEvent::query()->where('stripe_event_id', $payload['id'])->sole();
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function insertUnlessStored(array $payload): void
+    {
+        PaymentEvent::query()->insertOrIgnore($this->rowFor($payload));
     }
 
     /**

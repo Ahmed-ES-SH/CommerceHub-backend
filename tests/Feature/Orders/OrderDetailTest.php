@@ -210,6 +210,31 @@ describe('history entries of one change', function () {
             ->and(array_column($history, 'save_id'))->toBe(array_column($history, 'id'));
     });
 
+    it('takes changes without a cause for one save when the actor and the time are the same', function (
+        array $paidChange,
+        bool $isOneSave,
+    ) {
+        $this->freezeSecond();
+        $order = Order::factory()->paid()->create();
+        $confirmed = OrderStatusChange::factory()->for($order)->create([
+            'axis' => 'status', 'from_value' => 'pending_payment', 'to_value' => 'confirmed',
+            'actor_type' => 'stripe', 'created_at' => now(),
+        ]);
+        $paid = OrderStatusChange::factory()->for($order)->create([
+            'axis' => 'payment_status', 'from_value' => 'unpaid', 'to_value' => 'paid',
+            'actor_type' => 'stripe', 'created_at' => now(), ...$paidChange,
+        ]);
+        Sanctum::actingAs($order->user);
+
+        $history = $this->getJson("/api/orders/{$order->number}")->assertOk()->json('data.history');
+
+        expect(array_column($history, 'save_id'))->toBe([$confirmed->id, $isOneSave ? $confirmed->id : $paid->id]);
+    })->with([
+        'the same actor at the same time, as in a sample order' => [[], true],
+        'another actor at the same time' => [['actor_type' => 'system'], false],
+        'the same actor a second later' => [fn () => ['created_at' => now()->addSecond()], false],
+    ]);
+
     it('groups older entries of different times by their actor and cause', function () {
         $order = Order::factory()->paid()->create();
         [$paid, $refunded, $failed] = PaymentEvent::factory()->count(3)->create()->modelKeys();

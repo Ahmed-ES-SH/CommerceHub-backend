@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\Identity\Enums\DemoRole;
+use App\Domain\Identity\Models\User;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Payments\Data\CheckoutPages;
 use App\Domain\Payments\Data\CheckoutSessionRequest;
@@ -164,6 +166,44 @@ describe('FR-028 outbound Stripe writes', function () {
 
         app(StripeGateway::class)->createCheckoutSession(sessionRequestFor($order));
     })->throws(PaymentProviderUnavailable::class);
+});
+
+describe('the mark of an order that the demo reset may delete', function () {
+    it('goes to Stripe on the session, its payment and the refund of such an order only', function (
+        Closure $makeOrder,
+        array $mark,
+    ) {
+        $order = $makeOrder();
+        $stripe = fakeStripeHttpClient(body: ['id' => 'obj_test', 'url' => 'https://checkout.stripe.test']);
+
+        app(StripeGateway::class)->createCheckoutSession(sessionRequestFor($order));
+        app(StripeGateway::class)->createRefund(RefundRequest::forOrder($order));
+
+        $metadata = ['order_id' => (string) $order->id, ...$mark];
+        [$session, $refund] = $stripe->requests;
+        expect($session['params']['metadata'])->toBe($metadata)
+            ->and($session['params']['payment_intent_data'])->toBe(['metadata' => $metadata])
+            ->and($refund['params']['metadata'])->toBe($metadata);
+    })->with([
+        'a real buyer in the demo store' => [
+            fn () => Order::factory()->for(Store::factory()->sellable()->state(['is_demo' => true]))
+                ->create(['stripe_payment_intent_id' => 'pi_test_1']),
+            ['demo_reset' => '1'],
+        ],
+        'a demo login in another store' => [
+            fn () => Order::factory()->for(User::factory()->demo(DemoRole::Customer))
+                ->create(['stripe_payment_intent_id' => 'pi_test_1']),
+            ['demo_reset' => '1'],
+        ],
+        'a real buyer in another store' => [
+            fn () => Order::factory()->create(['stripe_payment_intent_id' => 'pi_test_1']),
+            [],
+        ],
+        'a seeded person, who is no login, in another store' => [
+            fn () => Order::factory()->for(User::factory()->demo())->create(['stripe_payment_intent_id' => 'pi_test_1']),
+            [],
+        ],
+    ]);
 });
 
 describe('slow Stripe', function () {
