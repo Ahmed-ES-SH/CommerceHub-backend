@@ -173,6 +173,12 @@ any other pair.
 - **Fields**: `store_id`, `category_id`, `name`, `slug` (unique per store), `description`, `status`
   (`draft`/`active`/`archived`), `featured_status` (`none`/`nominated`/`approved`/`rejected`),
   `featured_nominated_at`, `featured_at`, `featured_reviewed_by`, `archived_at`.
+- **Search text** (DB): the SQL function `normalize_search_text(text)`, `IMMUTABLE STRICT PARALLEL SAFE`.
+  It removes the Arabic diacritics U+064B to U+0652 and U+0670 and the tatweel U+0640, and maps أ إ آ ٱ
+  to ا, ة to ه and ى to ي. It doesn't change letter case: `ILIKE` handles that.
+  `products_name_trgm_index` is a GIN trigram index on `normalize_search_text(name)`. Names are matched
+  through it in the public search, the admin's product search and the seller's product list, and the
+  two searches order by similarity on it (research R16).
 - **Rules**: `archived_at` set iff archived (DB); approved featured requires `featured_at` (DB);
   delete allowed only if no `order_items` reference any variant, else `409 PRODUCT_IN_ORDERS` and
   nothing changes (App; DB `ON DELETE RESTRICT` on `order_items_variant_foreign`

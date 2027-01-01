@@ -294,7 +294,8 @@ Any other value, and a missing `q`, answers `422 VALIDATION_FAILED` on that fiel
 
 **Match and order.** As in `GET /api/search`: `q` matches any part of the product's name, ignoring
 case, and `%`, `_` and `\` are ordinary characters. The closest names come first (trigram
-similarity), then `id`, lowest first.
+similarity), then `id`, lowest first. The name and `q` are normalized first, and a `q` with fewer than
+2 characters left finds nothing ([public.md](public.md) §Catalog and storefront).
 
 **Answer.** `{ data: AdminFeaturedProduct[], links, meta }`, the usual paginator. A page past the last
 one has an empty `data`. `meta.total` is the number of products that match.
