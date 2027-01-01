@@ -19,3 +19,18 @@ describe('NFR-DATA-4 Money::roundHalfUp', function () {
         Money::roundHalfUp(100, 0);
     })->throws(InvalidArgumentException::class);
 });
+
+describe('FR-EM-1 Money::format', function () {
+    it('writes an amount with Western digits in both languages', function (int $minorUnits, string $currency, string $english, string $arabic) {
+        expect(Money::format($minorUnits, $currency, 'en'))->toBe($english)
+            ->and(Money::format($minorUnits, $currency, 'ar'))->toBe($arabic);
+    })->with([
+        'dollars' => [11304, 'USD', '$113.04', '113.04 US$'],
+        'thousands and single cents' => [123456709, 'usd', '$1,234,567.09', '1,234,567.09 US$'],
+        'under a dollar' => [5, 'USD', '$0.05', '0.05 US$'],
+        'another currency goes by its code' => [7226, 'eur', 'EUR 72.26', '72.26 EUR'],
+        'a currency without a fraction' => [7226, 'jpy', 'JPY 7,226', '7,226 JPY'],
+        'a currency in thousandths' => [72260, 'kwd', 'KWD 72.260', '72.260 KWD'],
+        'one without a fraction that Stripe counts in hundredths' => [7200, 'ugx', 'UGX 72.00', '72.00 UGX'],
+    ]);
+});

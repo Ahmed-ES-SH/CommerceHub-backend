@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Http\Requests\Concerns\NormalizesEmail;
 use App\Support\ApiException;
+use App\Support\EmailLocale;
 use App\Support\ErrorCode;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -42,17 +43,18 @@ class UpdateProfileRequest extends FormRequest
             'password' => ['sometimes', 'required', 'string', 'confirmed', 'different:current_password', Password::defaults()],
             // Bcrypt stops reading at a NUL character, so anything after one would be accepted.
             'current_password' => [Rule::excludeIf(! $this->changesCredentials()), 'required', 'string', 'not_regex:/\x00/', 'current_password:sanctum'],
+            'locale' => ['sometimes', 'required', 'string', Rule::in(EmailLocale::SUPPORTED)],
         ];
     }
 
     /**
      * The validated fields that really change something.
      *
-     * @return array{name?: string, email?: string, password?: string}
+     * @return array{name?: string, email?: string, password?: string, locale?: string}
      */
     public function changes(): array
     {
-        $changes = $this->safe()->only(['name', 'email', 'password']);
+        $changes = $this->safe()->only(['name', 'email', 'password', 'locale']);
 
         return $this->changesEmail() ? $changes : Arr::except($changes, 'email');
     }

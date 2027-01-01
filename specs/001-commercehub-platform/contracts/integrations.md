@@ -1,4 +1,4 @@
-# Integrations: Stripe webhooks, Next.js revalidation, scheduled jobs
+# Integrations: Stripe webhooks, emails, Next.js revalidation, scheduled jobs
 
 ## Stripe webhooks (inbound, not through the BFF)
 
@@ -30,8 +30,8 @@ arrives after a later one. Any other event that a handler ignores is logged as a
 | `checkout.session.async_payment_failed` | Release, `expired/failed`, `ASYNC_PAYMENT_FAILED` | US-CHK-04 |
 | `checkout.session.expired` | Release, release coupon, `expired/unpaid`; reason `STORE_SUSPENDED` when the order's store is suspended (read without a lock), otherwise `SESSION_EXPIRED` (no-op if already expired) | US-CHK-04, US-STORE-04 |
 | `refund.created`, `refund.updated` (`pending` or `requires_action`) | The refund id is saved; the state stays `refund_pending` | US-ORD-03 AC3 |
-| `refund.created`, `refund.updated` (`succeeded`) | `refund_pending → refunded`, `refunded_at`; refund email (planned, plan 15). No ledger entry: `CancelPaidOrder` already wrote it | US-ORD-03 AC3, FR-010 |
-| `refund.created`, `refund.updated`, `refund.failed` (`failed` or `canceled`) | `refund_pending → refund_failed`, or `refunded → refund_failed` when the refund fails after it succeeded; final. Stripe's reason stored, or the refund's status when Stripe gives none; alert `refund_failed`, "refund delayed" email (planned, plan 15). The ledger does not change | US-ORD-03 AC3 |
+| `refund.created`, `refund.updated` (`succeeded`) | `refund_pending → refunded`, `refunded_at`; `OrderRefunded` email ([Emails](#emails)). No ledger entry: `CancelPaidOrder` already wrote it | US-ORD-03 AC3, FR-010 |
+| `refund.created`, `refund.updated`, `refund.failed` (`failed` or `canceled`) | `refund_pending → refund_failed`, or `refunded → refund_failed` when the refund fails after it succeeded; final. Stripe's reason stored, or the refund's status when Stripe gives none; alert `refund_failed`, `OrderRefundDelayed` email ([Emails](#emails)). The ledger does not change | US-ORD-03 AC3 |
 
 - **`ORDER_NOT_PAYABLE` path:** the order stays `expired`, its payment goes `paid → refund_pending`.
 - **`AMOUNT_MISMATCH` path:** the order is `cancelled`, its stock is released, its payment goes
@@ -90,6 +90,33 @@ never overwrites an event that another try has already finished (`processed` or 
 - **`RefundOrder`** is sent after the commit and first checks that the order still needs a refund. When
   the request keeps failing, it raises a `refund_failed` alert and the order stays `refund_pending`,
   because Stripe may have made the refund.
+
+## Emails
+
+Order and store emails (FR-EM-1). The account emails (reset link, code) are in
+[customer.md](customer.md) §Auth.
+
+| Email | Sent when | To | Not sent |
+|---|---|---|---|
+| `OrderConfirmed` | `CheckoutSessionCompleted` confirms the order | the order's customer | when the payment is ignored or refunded instead |
+| `OrderRefunded` | `RefundUpdated` moves the payment to `refunded` | the order's customer | at the cancellation itself (it waits for Stripe), or for a repeated event |
+| `OrderRefundDelayed` | `RefundUpdated` moves the payment to `refund_failed` | the order's customer | when the refund request keeps failing: the order stays `refund_pending` and only the admin is alerted |
+| `StoreApproved` | an admin approves a `pending` store | the store's owner | for a reactivation, or a status set by the system or a seeder |
+| `StoreRejected` | an admin rejects a `pending` store | the store's owner | for a suspension, or a status set by the system or a seeder |
+
+- **Versions of `OrderRefunded`**, by the reason in the order's history: `CUSTOMER_CANCELLED`,
+  `VENDOR_CANCELLED`, `ADMIN_CANCELLED`, `ORDER_NOT_PAYABLE` and `AMOUNT_MISMATCH`. After a wrong amount,
+  the refunded amount is what was paid, not the order's total.
+- **A refund that fails after it succeeded** sends both: `OrderRefunded`, later `OrderRefundDelayed`.
+- **A late payment's order** (`ORDER_NOT_PAYABLE`) is `expired`, not cancelled, so its
+  `OrderRefundDelayed` says so.
+- **All five:**
+  - Queued after the commit.
+  - Written in the recipient's `users.locale`, with an HTML and a plain-text part. No pictures in this
+    release.
+  - In production not sent to `is_demo` people; checked when the email is sent.
+  - When its order or store is gone by then, the email ends quietly.
+  - No Stripe id, reason code, card number or admin's name.
 
 ## Outbound: Next.js revalidation callback
 
