@@ -56,6 +56,10 @@ jobs:
           php-version: "8.5"
           extensions: exif, gd, intl, pcntl, pdo_pgsql, redis
           coverage: none
+          # The value in our Docker image, which loads no main php.ini: traces hold arguments, so the
+          # tests that keep secrets out of the log check the harder case. The production php.ini that
+          # setup-php starts from drops them.
+          ini-values: zend.exception_ignore_args=0
 
       - name: Install Composer dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
