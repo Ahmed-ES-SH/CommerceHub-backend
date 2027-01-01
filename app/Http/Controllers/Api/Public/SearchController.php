@@ -14,6 +14,10 @@ class SearchController extends Controller
 {
     public function __invoke(SearchRequest $request, SearchProducts $searchProducts): AnonymousResourceCollection
     {
-        return ProductCardResource::collection($searchProducts->handle($request->validated('q')));
+        $term = $request->validated('q');
+        $products = $searchProducts->handle($term, $request->validated('store'), $request->sort());
+
+        return ProductCardResource::collection($products)
+            ->additional(['meta' => $searchProducts->summary($term)]);
     }
 }

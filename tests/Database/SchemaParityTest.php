@@ -217,6 +217,20 @@ describe('NFR-DATA-1..4 schema v6 parity', function () {
         expect($definition)->toContain('USING gin')->toContain('gin_trgm_ops');
     });
 
+    it('builds products_name_trgm_index on the search form of the name', function () {
+        $definition = DB::scalar('SELECT indexdef FROM pg_indexes WHERE indexname = ?', ['products_name_trgm_index']);
+
+        expect($definition)->toContain('(normalize_search_text((name)::text)');
+    });
+
+    it('has normalize_search_text() as an immutable, strict and parallel safe function', function () {
+        $function = DB::selectOne(
+            "SELECT provolatile, proisstrict, proparallel FROM pg_proc WHERE oid = 'normalize_search_text(text)'::regprocedure",
+        );
+
+        expect((array) $function)->toBe(['provolatile' => 'i', 'proisstrict' => true, 'proparallel' => 's']);
+    });
+
     it('generates the category level columns', function () {
         $generated = DB::table('information_schema.columns')
             ->where('table_name', 'categories')

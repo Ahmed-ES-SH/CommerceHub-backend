@@ -67,7 +67,8 @@ class ListVendorProducts
 
     /**
      * The store's products whose name or a variant's SKU contains the search, or all of them without
-     * one, each joined to its totals. `%`, `_` and `\` are matched as written.
+     * one, each joined to its totals. Only the name is compared in its search form
+     * (Product::nameContains()). `%`, `_` and `\` are matched as written.
      *
      * @return Builder<Product>
      */
@@ -81,11 +82,11 @@ class ListVendorProducts
             return $products;
         }
 
-        $pattern = '%'.addcslashes($search, '\%_').'%';
+        $skuPattern = '%'.addcslashes($search, '\%_').'%';
 
         return $products->where(fn (Builder $match) => $match
-            ->where('products.name', 'ilike', $pattern)
-            ->orWhereHas('variants', fn (Builder $variants) => $variants->where('sku', 'ilike', $pattern)));
+            ->nameContains($search)
+            ->orWhereHas('variants', fn (Builder $variants) => $variants->where('sku', 'ilike', $skuPattern)));
     }
 
     /**

@@ -16,14 +16,7 @@ class StoreProducts
         $products = $store->products()->where('status', ProductStatus::Active)->withCardRelations();
 
         if ($categorySlug !== null) {
-            $category = Category::query()->where('slug', $categorySlug)->first();
-            $categoryIds = $category === null ? [] : [$category->id];
-
-            if ($category !== null && $category->parent_id === null) {
-                $categoryIds = array_merge($categoryIds, $category->children()->pluck('id')->all());
-            }
-
-            $products->whereIn('category_id', $categoryIds);
+            $products->whereIn('category_id', Category::query()->inBranch($categorySlug)->select('id'));
         }
 
         return $products->orderByDesc('id')->paginate(24)->withQueryString();

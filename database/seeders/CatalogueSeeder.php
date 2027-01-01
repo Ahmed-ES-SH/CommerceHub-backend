@@ -23,8 +23,8 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * Seeds the sample catalogue from the frontend's mock data, keeping the same slugs and SKUs so
- * links and icons keep working. Every row is looked up by its natural key (store and product slug,
+ * Seeds the sample catalogue from data/catalogue/. The frontend finds a demo store's look and a
+ * product's icon by their slugs. Every row is looked up by its natural key (store and product slug,
  * variant SKU) and created only when missing, so a second run changes nothing and user data stays.
  * Two exceptions: a sample store owner from an earlier run that is not marked `is_demo` yet, and a
  * sample store's landing page that is still the default one (SampleStorePage).

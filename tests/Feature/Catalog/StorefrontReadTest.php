@@ -6,7 +6,17 @@ use App\Domain\Catalog\Models\ProductImage;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\StorePages\Models\StorePage;
 use App\Domain\Stores\Models\Store;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+
+/** An open store with this name that has one active product in the category. */
+function directoryStoreSelling(Category $category, string $name, ?Store $store = null): Store
+{
+    $store ??= Store::factory()->sellable()->create(['name' => $name]);
+    Product::factory()->for($store)->for($category)->active()->create();
+
+    return $store;
+}
 
 describe('US4 AC2 FR-016 US-DISC-02 public home', function () {
     it('lists only approved featured products of sellable stores, newest first, capped at twelve', function () {
@@ -171,6 +181,102 @@ describe('US4 FR-017 US-DISC-02 store directory and storefront', function () {
         $this->getJson('/api/stores/unknown-store')->assertNotFound()
             ->assertJsonPath('code', 'NOT_FOUND');
     });
+});
+
+describe('US4 US-DISC-02 store directory by category', function () {
+    beforeEach(function () {
+        $root = Category::factory()->create(['slug' => 'apparel']);
+        $hoodies = Category::factory()->create(['parent_id' => $root->id, 'slug' => 'hoodies']);
+        $shirts = Category::factory()->create(['parent_id' => $root->id]);
+        $mugs = Category::factory()->subcategory()->create();
+        Category::factory()->create(['slug' => 'empty']);
+
+        directoryStoreSelling($hoodies, 'Bravo');
+        directoryStoreSelling($shirts, 'Alpha');
+        directoryStoreSelling($mugs, 'Mugs only');
+        Product::factory()->for(Store::factory()->sellable()->create(['name' => 'Not on sale']))->for($hoodies)->create();
+        Product::factory()->for(Store::factory()->sellable()->create(['name' => 'Put away']))->for($hoodies)->archived()->create();
+        directoryStoreSelling($hoodies, 'Suspended', Store::factory()->suspended()->create());
+        directoryStoreSelling($hoodies, 'Sandbox', Store::factory()->sellable()->sandbox()->create());
+    });
+
+    it('lists the open stores that sell an active product in the category, by name', function (string $category, array $names) {
+        $this->getJson("/api/stores?category={$category}")->assertOk()
+            ->assertJsonPath('data.*.name', $names)
+            ->assertJsonPath('meta.total', count($names))
+            ->assertJsonPath('meta.all_total', 5);
+    })->with([
+        'a subcategory' => ['hoodies', ['Bravo']],
+        'a root category with its subcategories' => ['apparel', ['Alpha', 'Bravo']],
+        'a category nobody sells in' => ['empty', []],
+        'an unknown category' => ['no-such-category', []],
+        'an empty parameter' => ['', ['Alpha', 'Bravo', 'Mugs only', 'Not on sale', 'Put away']],
+    ]);
+
+    it('counts all of a store\'s listed products, not only the category\'s', function () {
+        $store = Store::query()->where('name', 'Bravo')->sole();
+        Product::factory()->for($store)->active()->create();
+
+        $this->getJson('/api/stores?category=hoodies')->assertOk()
+            ->assertJsonPath('data.0.product_count', 2);
+    });
+
+    it('answers 422 for a badly written category', function (string $query) {
+        $this->getJson("/api/stores?{$query}")
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'VALIDATION_FAILED')
+            ->assertJsonValidationErrors('category');
+    })->with([
+        'capitals' => ['category=Apparel'],
+        'a space' => ['category=apparel%20wear'],
+        'a list' => ['category[]=apparel'],
+    ]);
+
+    it('pages the filtered stores and keeps the category in the links', function () {
+        $hoodies = Category::query()->where('slug', 'hoodies')->sole();
+        foreach (range(1, 24) as $number) {
+            directoryStoreSelling($hoodies, sprintf('Shop %02d', $number));
+        }
+
+        $first = $this->getJson('/api/stores?category=hoodies')->assertOk()
+            ->assertJsonCount(24, 'data')
+            ->assertJsonPath('meta.total', 25)
+            ->assertJsonPath('meta.all_total', 29);
+
+        expect($first->json('links.next'))->toContain('category=hoodies');
+
+        $this->getJson($first->json('links.next'))->assertOk()
+            ->assertJsonPath('data.*.name', ['Shop 24'])
+            ->assertJsonPath('meta.all_total', 29);
+    });
+
+    it('reads a page that is no page number as the first', function (string $page) {
+        $this->getJson("/api/stores?category=apparel&page={$page}")->assertOk()
+            ->assertJsonPath('meta.current_page', 1)
+            ->assertJsonCount(2, 'data');
+    })->with(['zero' => ['0'], 'a word' => ['last']]);
+
+    it('runs as many queries for many stores as for few', function (string $path) {
+        $hoodies = Category::query()->where('slug', 'hoodies')->sole();
+        $countQueries = function () use ($path): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->getJson($path)->assertOk();
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        $forFew = $countQueries();
+
+        foreach (range(1, 6) as $number) {
+            directoryStoreSelling($hoodies, "Shop {$number}");
+        }
+
+        expect($countQueries())->toBe($forFew);
+    })->with([
+        'every store' => '/api/stores',
+        'one category' => '/api/stores?category=apparel',
+    ]);
 });
 
 describe('US4 US-DISC-03 store product list and product page', function () {

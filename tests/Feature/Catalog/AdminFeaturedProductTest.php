@@ -196,6 +196,20 @@ describe('US11 US-FEAT-01 the admin\'s product search', function () {
         'backslash' => ['k\\S', 'Back\\Slash'],
     ]);
 
+    it('finds an Arabic name in another spelling', function () {
+        $product = Product::factory()->for(Store::factory()->sellable())->active()->create(['name' => 'قَهْوَة']);
+
+        searchAsAdmin('?q='.urlencode('قهوه'))->assertOk()->assertJsonPath('data.*.id', [$product->id]);
+    });
+
+    it('finds nothing when fewer than 2 characters of the term are left', function () {
+        Product::factory()->for(Store::factory()->sellable())->active()->create(['name' => 'Mug']);
+
+        searchAsAdmin('?q='.urlencode("\u{064B}\u{064C}"))->assertOk()
+            ->assertJsonPath('data', [])
+            ->assertJsonPath('meta.total', 0);
+    });
+
     it('pages the matches and counts all of them', function (int $page, int $onThePage) {
         Product::factory()->for(Store::factory()->sellable())->active()->count(3)
             ->sequence(fn ($sequence): array => ['name' => "Mug {$sequence->index}"])

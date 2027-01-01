@@ -46,6 +46,19 @@ class Category extends Model
     }
 
     /**
+     * The category with this web address and, when it is a root one, its subcategories: what a
+     * category filter stands for. Nothing for an unknown address.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function inBranch(Builder $query, string $slug): void
+    {
+        $query->where('slug', $slug)
+            ->orWhereIn('parent_id', self::query()->select('id')->where('slug', $slug)->whereNull('parent_id'));
+    }
+
+    /**
      * @return BelongsTo<self, $this>
      */
     public function parent(): BelongsTo
