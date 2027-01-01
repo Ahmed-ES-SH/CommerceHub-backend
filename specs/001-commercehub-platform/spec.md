@@ -262,10 +262,11 @@ mutation as the demo admin, and confirm the next morning that data is back to se
 1. **Given** the login page, **When** it loads, **Then** it lists exactly one account per demo role.
 2. **Given** the demo admin, **When** she performs any change, **Then** it is refused as "not allowed in
    the demo environment", a toast explains it and a banner stays visible.
-3. **Given** the demo vendor or shopper, **When** they try to change email or password or delete the
-   store, **Then** the action is refused; everything else works.
-4. **Given** the nightly reset, **When** it runs, **Then** background work is paused, stale jobs are
-   dropped, data is restored in one step, work resumes and public pages refresh.
+3. **Given** the demo vendor or shopper, **When** they try to change email or password, open or
+   delete a store, add or remove the logo or product photos, or request featuring, **Then** the action
+   is refused; everything else works.
+4. **Given** the nightly reset, **When** it runs, **Then** open payment pages are closed first, the
+   demo data is restored in one step without pausing background work, and public pages refresh.
 5. **Given** the demo admin or demo vendor, **When** they open users, stores, orders, alerts or
    subscribers, **Then** names, emails and addresses of real people are hidden, and people from the
    seed data stay visible.

@@ -1,10 +1,10 @@
 # Admin API (`/api/admin/...`)
 
-Requires `is_platform_admin`. `BlockDemoMutations` covers the whole group (FR-ID-3): a request other
-than `GET`, `HEAD` or `OPTIONS` by an account with a `demo_role` gets `403 DEMO_READ_ONLY` and changes
-nothing. It runs after the login and admin checks, so a guest still gets `401` and a non-admin
-`403 FORBIDDEN`, and before the record is looked up or the input validated. Reads cover all stores. For
-the demo admin, details of real people are hidden, and `q` never matches them (data-model.md §Hidden
+Requires `is_platform_admin`. The demo admin can only read (FR-ID-3): a request other than `GET`,
+`HEAD` or `OPTIONS` gets `403 DEMO_READ_ONLY` and changes nothing, before the record is looked up or
+the input validated (`RestrictDemoAccount`, [README.md](README.md) §Demo logins). A guest gets `401`
+and a non-admin `403 FORBIDDEN`, the demo customer and seller too. Reads cover all stores. For the
+demo admin, details of real people are hidden, and `q` never matches them (data-model.md §Hidden
 personal data).
 
 An account becomes an admin with `php artisan admin:grant {email}`. It shows the account's id, name and

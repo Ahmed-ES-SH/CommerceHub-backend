@@ -11,13 +11,13 @@ Store creation is the only vendor route available to a user without a store.
 
 | Method & path | Request | Response | Errors | IDs |
 |---|---|---|---|---|
-| `POST /api/stores` (customer group; throttle `store-registration`) | `{ name (≤ 20), slug, description (≤ 2000), theme? }`; all but `theme` required | `201 VendorStore` (`pending`) | `422 STORE_ALREADY_EXISTS`, `422` slug taken/invalid or `theme` | US-STORE-01 |
+| `POST /api/stores` (customer group; throttle `store-registration`) | `{ name (≤ 20), slug, description (≤ 2000), theme? }`; all but `theme` required | `201 VendorStore` (`pending`) | `403 DEMO_RESTRICTED` or `DEMO_READ_ONLY` (demo logins), `422 STORE_ALREADY_EXISTS`, `422` slug taken/invalid or `theme` | US-STORE-01 |
 | `GET /api/store-slugs/{slug}` (customer group; throttle `store-slug-check`) | — | `{ slug, available, suggestion }` | `401`, `422` slug invalid, `429` | US-STORE-01 |
 | `GET /api/vendor/store` | — | `VendorStore` | — | US-STORE-03 |
 | `PATCH /api/vendor/store` | `{ name?, description?, theme?: { primary_color, font }, store_id? }` | `VendorStore`; works while pending or rejected. `slug` is not accepted | `422`, `403 STORE_NOT_WRITABLE`, `409 STORE_CHANGED` | US-STORE-01, US-PAGE-02 |
 | `POST /api/vendor/store/resubmit` | `{ store_id? }` | `VendorStore` (`pending`) | `409 STORE_CHANGED`, `409 ILLEGAL_TRANSITION`, `429 RESUBMIT_LIMIT_REACHED` with `Retry-After` | US-STORE-03 |
-| `POST /api/vendor/store/logo` | multipart `logo` (≤ 2 MB, jpeg/png/webp by content), `store_id?` | `VendorStore` | `422`, `409 STORE_CHANGED` | US-STORE-06 |
-| `DELETE /api/vendor/store/logo` | `{ store_id? }` | `VendorStore` | `422`, `409 STORE_CHANGED` | US-STORE-06 |
+| `POST /api/vendor/store/logo` | multipart `logo` (≤ 2 MB, jpeg/png/webp by content), `store_id?` | `VendorStore` | `403 DEMO_RESTRICTED`, `422`, `409 STORE_CHANGED` | US-STORE-06 |
+| `DELETE /api/vendor/store/logo` | `{ store_id? }` | `VendorStore` | `403 DEMO_RESTRICTED`, `422`, `409 STORE_CHANGED` | US-STORE-06 |
 | `GET /api/vendor/store/history` | — | `[{ from, to, actor_type, reason, at }]` | — | §2.2.1 |
 | `DELETE /api/vendor/store` (P1) | `{ slug }` | `204`; the slug is free again | `403 STORE_NOT_WRITABLE`, `403 DEMO_RESTRICTED`, `422` `slug`, `409 STORE_HAS_HISTORY` | US-STORE-08, FR-048 |
 
@@ -200,10 +200,10 @@ both too, here and in the history.
 | `POST /api/vendor/variants/{variantId}/stock-adjustments` | `{ delta (≠ 0), note, store_id? }` | `Variant` | `422` would go below reserved/0, `404`, `409 STORE_CHANGED` | US-CAT-03 AC1 |
 | `POST /api/vendor/products/{id}/stock-adjustments` | `{ changes: [{ variant_id, delta, on_hand_seen }], note?, store_id? }` (below) | `StockRow[]` | `422`, `404`, `409 STOCK_CHANGED`, `409 STORE_CHANGED` | US-CAT-03 AC1 |
 | `POST /api/vendor/products/{id}/option-renames` | `{ renames: [{ from, to }], store_id? }` (below) | `VendorProduct` | `422`, `404`, `409 PRODUCT_BUSY`, `409 STORE_CHANGED` | US-CAT-01 |
-| `POST /api/vendor/products/{id}/images` | multipart `image` (≤ 4 MB, jpeg/png/webp by content), `alt_text?`, `store_id?` | `201 Image` | `422` type/size/spoofed, or a 9th image; `404`, `409 STORE_CHANGED` | US-CAT-02 |
+| `POST /api/vendor/products/{id}/images` | multipart `image` (≤ 4 MB, jpeg/png/webp by content), `alt_text?`, `store_id?` | `201 Image` | `403 DEMO_RESTRICTED`; `422` type/size/spoofed, or a 9th image; `404`, `409 STORE_CHANGED` | US-CAT-02 |
 | `PATCH /api/vendor/products/{id}/images/{imageId}` | `{ alt_text?, sort_order?, store_id? }` | `Image` | `422`, `404`, `409 STORE_CHANGED` | US-CAT-02 |
-| `DELETE /api/vendor/products/{id}/images/{imageId}` | `{ store_id? }` | `204` (files deleted after commit) | `404`, `409 STORE_CHANGED` | US-CAT-02 |
-| `POST /api/vendor/products/{id}/featured-nomination` (P1) | `{ store_id? }` (below) | `VendorProduct` (`nominated`) | `404`, `422`, `409 ILLEGAL_TRANSITION`, `409 STORE_CHANGED`, `403 STORE_NOT_WRITABLE` | US-FEAT-01 |
+| `DELETE /api/vendor/products/{id}/images/{imageId}` | `{ store_id? }` | `204` (files deleted after commit) | `403 DEMO_RESTRICTED`, `404`, `409 STORE_CHANGED` | US-CAT-02 |
+| `POST /api/vendor/products/{id}/featured-nomination` (P1) | `{ store_id? }` (below) | `VendorProduct` (`nominated`) | `404`, `422`, `409 ILLEGAL_TRANSITION`, `409 STORE_CHANGED`, `403 STORE_NOT_WRITABLE`, `403 DEMO_RESTRICTED` | US-FEAT-01 |
 | `GET /api/vendor/inventory/movements` | `?variant_id=&product_id=&on_hand_changed=&page=&per_page=` (below) | `Movement[]`, paginated, newest first | `422` | FR-IN-1 |
 
 Every write that affects public pages dispatches `RevalidateStorefront` after commit.

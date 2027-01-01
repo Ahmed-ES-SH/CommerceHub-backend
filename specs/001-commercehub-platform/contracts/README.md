@@ -16,7 +16,7 @@ All routes are under `/api`. Five groups, each with its own middleware stack:
 | Public | `/api/...` | `TrustBffClient`, named throttles | [public.md](public.md) |
 | Customer (any logged-in user) | `/api/...` | `auth:sanctum`, `TrustBffClient`, `RestrictDemoAccount` | [customer.md](customer.md) |
 | Vendor | `/api/vendor/...` | customer stack + `EnsureVendor` (binds the user's store) + `EnsureStoreWritable` on mutations | [vendor.md](vendor.md) |
-| Admin | `/api/admin/...` | customer stack + `EnsurePlatformAdmin` + `BlockDemoMutations` | [admin.md](admin.md) |
+| Admin | `/api/admin/...` | customer stack + `EnsurePlatformAdmin` | [admin.md](admin.md) |
 | Integrations | `/api/webhooks/...` | signature verification only (no BFF) | [integrations.md](integrations.md) |
 
 ## Calling convention (BFF)
@@ -35,6 +35,31 @@ All routes are under `/api`. Five groups, each with its own middleware stack:
   variants, photos and stock, take an optional `store_id`, the store the page shows; one that isn't
   the seller's own store's answers `409 STORE_CHANGED` and changes nothing (`store.same`,
   [vendor.md](vendor.md)).
+
+## Demo logins
+
+The three accounts with a `demo_role` are public: anyone can sign in as them (US-DEMO-01, FR-ID-3).
+`is_demo` alone also marks seeded people and limits nothing here.
+
+`RestrictDemoAccount` runs on the whole signed-in group, right after authentication. So it refuses
+before the admin, vendor and suspension checks, before the record is looked up or the input validated,
+and before any request limit is counted. A guest still gets `401`.
+
+| Login | Refused |
+|---|---|
+| Demo admin | Every request other than `GET`, `HEAD` or `OPTIONS`, with `403 DEMO_READ_ONLY`, except the cart routes (signing in merges the guest cart) and `POST /api/auth/logout` |
+| Demo customer and demo seller | `403 DEMO_RESTRICTED` on `POST /api/stores`, `POST` and `DELETE /api/vendor/store/logo`, `POST` and `DELETE` of a product's images, and `POST .../featured-nomination`. A photo's alt text and order can still be changed |
+
+A demo login also can't change its email or password (`PATCH /api/me`) or delete its store
+([vendor.md](vendor.md) §Deleting the store); both answer `403 DEMO_RESTRICTED`.
+
+**Switched off.** `DEMO_ENABLED` is `true` or `false`; missing or blank means on when `APP_ENV` is
+`local` and off elsewhere. The frontend has the same switch, and the two must agree. Off means:
+
+- signing in as one of the three answers exactly like a wrong password, after the same password check;
+- their tokens answer `401 UNAUTHENTICATED`.
+
+Other accounts and the seeded data are not affected.
 
 ## Success shape
 
@@ -63,8 +88,8 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | 401 | `UNAUTHENTICATED` | Missing/expired token |
 | 403 | `FORBIDDEN` | Role or policy denial (not cross-store), or an unsubscribe link that doesn't check out |
 | 403 | `BFF_REQUIRED` | `X-BFF-Secret` missing or wrong, or not configured outside local and testing |
-| 403 | `DEMO_READ_ONLY` | Demo admin attempted a mutation |
-| 403 | `DEMO_RESTRICTED` | Demo vendor/customer attempted email/password change, store delete or Stripe change |
+| 403 | `DEMO_READ_ONLY` | Demo admin attempted a change, anywhere but its cart and signing out ([Demo logins](#demo-logins)) |
+| 403 | `DEMO_RESTRICTED` | A demo account attempted something closed to it: a new email or password, deleting the store, opening a store, adding or removing the logo or a product photo, or requesting featuring ([Demo logins](#demo-logins)) |
 | 403 | `STORE_NOT_WRITABLE` | Suspended store attempted a non-fulfillment mutation, cancelling an order included |
 | 404 | `NOT_FOUND` | Missing resource **or another store's resource** |
 | 404 | `STORE_UNAVAILABLE` | Store exists but cannot sell (newsletter, checkout entry) |
@@ -110,5 +135,8 @@ domain errors add a `details` object (for example `INSUFFICIENT_STOCK` lists `va
 | `email-code` | user; hourly also per address | 1 per 30 s; every code email (resend, registration, email change) counts towards 5/h per user and 10/h per address |
 | `account-credentials` | user | 5/min and 20/h, only `PATCH /api/me` with `email` or `password` |
 | default authenticated | user | 120/min |
+
+A limit whose key is the user counts a demo login (`demo_role` set) per account and client IP
+together, because everyone shares it. Other accounts are counted per account only.
 
 Store resubmission (3 per 24 h) is a domain rule, not a throttle.

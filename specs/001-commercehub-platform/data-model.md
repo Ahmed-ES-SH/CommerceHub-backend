@@ -364,11 +364,11 @@ rows must be legal transitions (DB).
 
 **One save.** `TransitionOrder` writes every history row of one change, and the order's own
 timestamps, with the same time (whole seconds). The API's `save_id` groups the rows of one save: it
-is the lowest `id` among them. It is worked out from the cause, not from the time, so rows written
-before the times were equal group the same way. Two rows of one order belong to one save when their
-`actor_type`, `actor_id`, `reason` and `payment_event_id` are all equal and `reason` or
-`payment_event_id` is set. A row with neither is a save of its own (the order was placed, a delivery
-step).
+is the lowest `id` among them. Two rows of one order belong to one save when their `actor_type`,
+`actor_id`, `reason` and `payment_event_id` are all equal and `reason` or `payment_event_id` is set.
+That cause decides, not the time, so rows written before the times were equal group the same way.
+Rows with neither (the order was placed, a delivery step, a sample order) also need the exact same
+time and different axes; two rows of one axis are never one save.
 
 ### PaymentEvent (Payments)
 
@@ -460,6 +460,60 @@ happens in the API, never only in the page.
 - `q` filters never match a hidden name or email.
 - On the admin's user list, the role counts that go with a `q` leave hidden people out too, and the
   name sorts put hidden people last, by id, in both directions (contracts/admin.md §User list).
+
+### Demo reset (Demo)
+
+`demo:reset` and the demo seeder write the demo store with one action, `RestoreDemo`, so the first
+run and the nightly one can't differ. The seeder needs no Stripe; `demo:reset` (`ResetDemo`) does what
+a live site needs around it (US-DEMO-03, research R17). It refuses while `DEMO_ENABLED` is off or
+another run holds its lock (ends after 30 minutes), and any failure exits non-zero and is logged.
+
+**Afterwards:** the three demo accounts have their own fields again, the demo store is open with its
+sample data, and the demo carts are empty. Only the accounts and the store keep their ids; everything
+else is made again.
+
+| Data | What happens |
+|---|---|
+| The demo store's ledger, orders, payouts, coupons, newsletter sign-ups and products | Deleted, also the orders and sign-ups of real accounts, then written again from the sample data |
+| The demo logins' orders in the seven sample stores | Deleted: the units go back to stock, the coupon use is given back, the ledger entries go |
+| The demo logins' orders in a real seller's store | Kept, or that seller's balance would change |
+
+**Sample data:** 8 products with options (one low on stock, one sold out) and photos from files in the
+repository, 3 coupons (active, scheduled, ended), a landing page, 12 subscribers, one product waiting
+to be featured, and about 14 orders over 40 days with their history, ledger, stock movements and one
+payout. Buyers are seeded people; two orders are the demo customer's. Totals come from
+`ComputeOrderTotals`, dates count back from today, stock equals the sum of its movements and the
+ledger matches the orders. A sample order has no Stripe payment, so cancelling one marks it
+`refunded` without calling Stripe; this holds only for an order of the demo store without a payment.
+
+**Order of a run:**
+
+1. Check that every category the sample products need exists, and that no real account or store is
+   in the way. If not, stop and change nothing.
+2. With Stripe, outside any transaction:
+   - close the pages of the unpaid orders of the demo store and of the demo logins' orders in the
+     sample stores. A page that is already paid counts as closed; an order whose time ran out more
+     than an hour ago needs no call. If Stripe does not answer, stop with nothing deleted.
+   - ask for the refunds that still wait on those orders (`refund_pending`, a payment, no refund id),
+     with the same call and idempotency key as `RefundOrder`, whose job is dropped with the order. A
+     request that fails is logged with the order number and the run goes on.
+3. Delete the demo logins' orders in the sample stores, each in its own short transaction: lock its
+   events, then the order; release or restock its units, give back the coupon use unless the order
+   had expired (it gave it back then), mark its unfinished events as ignored, delete it. Its ledger
+   entries and stock movements go with it.
+4. Write the photo files under new names, so a waiting delete job can't remove them.
+5. In one transaction, lock the orders' Stripe events, then the orders, then the store, as payments
+   do; delete, mark the unfinished events of those orders as ignored, write the sample data, restore
+   the accounts, reopen the store and empty the demo carts.
+6. After the commit, delete the old photos and refresh the cache of the store and the home page (step
+   3 refreshes each sample store it changed).
+
+After a deadlock, or when an order appeared or came to need Stripe again (a new order, a refund that
+became due), the run starts again from step 1, three tries at most. What step 3 deleted stays
+deleted, and a failed try leaves no photo files.
+
+The queue keeps running. A queued job whose order is gone is dropped (`DeleteWhenMissingModels`), and
+a late Stripe event for such an order is ignored (contracts/integrations.md §Stripe webhooks).
 
 ### NewsletterSubscriber (Newsletter)
 
