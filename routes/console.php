@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\Cart\Models\CartMerge;
+use App\Domain\Demo\Support\LastDemoReset;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -25,3 +26,10 @@ Schedule::command('orders:expire-stale')->everyFiveMinutes()->withoutOverlapping
 // Retries payment events and refund requests whose queued job was lost or kept failing. The lock ends after 30
 // minutes, for the same reason.
 Schedule::command('payments:reconcile')->everyFifteenMinutes()->withoutOverlapping(30);
+
+// Puts the demo back every night (US-DEMO-03). The 04:07 and 05:07 tries run only while no run has succeeded
+// since 03:00, also after one that died without a word. Never by itself locally.
+Schedule::command('demo:reset')
+    ->cron('7 3-5 * * *')
+    ->when(fn (): bool => config('commerce.demo.enabled') && ! app()->isLocal())
+    ->skip(fn (): bool => LastDemoReset::succeededSince(now()->setTime(3, 0)));
