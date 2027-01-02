@@ -72,6 +72,20 @@ class Product extends Model
     }
 
     /**
+     * Products whose name contains the term, both in the form normalize_search_text() gives, which
+     * `products_name_trgm_index` is built on. `%`, `_` and `\` are matched as written. A term with
+     * fewer than `$minLength` characters left in that form matches nothing.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function nameContains(Builder $query, string $term, int $minLength = 1): void
+    {
+        $query->whereRaw('char_length(normalize_search_text(?)) >= ?', [$term, $minLength])
+            ->whereRaw("normalize_search_text(products.name) ILIKE '%' || normalize_search_text(?) || '%'", [addcslashes($term, '%_\\')]);
+    }
+
+    /**
      * Eager-loads the relations used by public product cards.
      *
      * @param  Builder<self>  $query

@@ -623,6 +623,23 @@ describe('US3 FR-CA-1 the vendor product list', function () {
         'SKU of an archived variant' => ['old-bl'],
     ]);
 
+    it('compares the name in its search form and the SKU as written', function (string $term, array $names) {
+        $store = Store::factory()->active()->create();
+        vendorListedProduct(Product::factory()->for($store)->state(['name' => 'قَهْوَة']), ['sku' => 'MUG-1']);
+        vendorListedProduct(Product::factory()->for($store)->state(['name' => 'Mug']), ['sku' => 'إبريق-1']);
+
+        $response = vendorProductRequest($store)->getJson('/api/vendor/products?q='.urlencode($term))->assertOk();
+
+        expect($response->json('data.*.name'))->toBe($names)
+            ->and($response->json('meta.counts.all'))->toBe(count($names));
+    })->with([
+        'a name in another spelling' => ['قهوه', ['قَهْوَة']],
+        'one letter of a name' => ['ه', ['قَهْوَة']],
+        'a SKU as written' => ['إبريق', ['Mug']],
+        'a SKU in another spelling' => ['ابريق', []],
+        'nothing left of the term' => ["\u{064B}\u{064C}", []],
+    ]);
+
     it('orders by the sort sent, products without a price last', function (string $query, array $names) {
         $this->travelTo('2026-01-10 12:00:00');
         $store = Store::factory()->active()->create();

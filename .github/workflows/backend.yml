@@ -1,0 +1,108 @@
+name: Backend
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: commercehub_test
+          POSTGRES_USER: commercehub
+          POSTGRES_PASSWORD: commercehub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username=commercehub --dbname=commercehub_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    # The job runs on the runner, so the service containers are on localhost, and the postgres
+    # service holds only commercehub_test. These variables take precedence over phpunit.xml and
+    # .env, so every step (tests, migrations, export) uses that database; credentials come from .env.
+    env:
+      DB_HOST: 127.0.0.1
+      DB_DATABASE: commercehub_test
+      REDIS_HOST: 127.0.0.1
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: exif, gd, intl, pcntl, pdo_pgsql, redis
+          coverage: none
+          # The value in our Docker image, which loads no main php.ini: traces hold arguments, so the
+          # tests that keep secrets out of the log check the harder case. The production php.ini that
+          # setup-php starts from drops them.
+          ini-values: zend.exception_ignore_args=0
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Audit dependencies
+        run: composer audit
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Check code style
+        run: vendor/bin/pint --test
+
+      - name: Run tests
+        run: php artisan test
+
+      # The three proofs run real parallel processes (research R4). Each works in
+      # commercehub_test_concurrency, which it creates and wipes, so the database user must be
+      # allowed to create databases; POSTGRES_USER above is. The checkout clients meet at a cache
+      # lock, so CACHE_STORE must be one that processes share (redis, from .env.example).
+      - name: Prove checkout concurrency
+        run: |
+          php artisan checkout:prove-concurrency --clients=20 --stock=5
+          php artisan checkout:prove-concurrency --same-user --clients=10
+          php artisan checkout:prove-concurrency --coupon-limit=5
+
+      - name: Prove order cancellation concurrency
+        run: php artisan orders:prove-concurrency
+
+      - name: Prove payout concurrency
+        run: php artisan payouts:prove-concurrency
+
+      # Scramble reads model column types from the database schema, so export after migrating.
+      - name: Export OpenAPI document
+        run: |
+          php artisan migrate --no-interaction
+          php artisan scramble:export --path=api.json
+
+      - name: Upload OpenAPI document for frontend/
+        uses: actions/upload-artifact@v7
+        with:
+          name: openapi
+          path: api.json
+          if-no-files-found: error

@@ -210,9 +210,14 @@ Items marked **Confirm** are defaults chosen so planning is not blocked; they ne
 
 ## R16. Global search
 
-- **Decision**: `products.name ILIKE %term%` ordered by `similarity(name, term)` desc, backed by
-  `products_name_trgm_index`; filtered to `status = active` and sellable stores (join on the
-  `stores_sellable_index` condition), excluding `is_sandbox`; paginated; min term length 2.
+- **Decision**: `ILIKE %term%` on the product's name, ordered by `similarity` desc (or by price,
+  contracts/public.md), with name and term both passed through `normalize_search_text` (data-model.md
+  §Product); backed by `products_name_trgm_index`, a GIN trigram index on
+  `normalize_search_text(name)`; filtered to `status = active` and sellable stores (join on the
+  `stores_sellable_index` condition), excluding `is_sandbox`; paginated; min term length 2, also
+  after normalization.
+- **Why normalized**: Arabic search is P0 (PRD OQ-19, FR-I18N-5). Without it "احمر" doesn't find
+  "أحمر". The first decision was a plain search.
 - **Alternatives**: Scout/Meilisearch (new infra, not needed at demo scale).
 
 ## R17. Demo reset

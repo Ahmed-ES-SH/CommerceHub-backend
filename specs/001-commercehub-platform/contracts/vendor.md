@@ -262,7 +262,8 @@ is `active`, `draft`, `archived`. Each `-desc` value reverses its order. Without
 products that tie, the newest comes first (`created_at`, then `id`), so pages are stable.
 
 **Search.** `q` matches any part of the product's name or of the SKU of any of its variants, archived
-ones too, ignoring case. `%`, `_` and `\` are ordinary characters.
+ones too, ignoring case. `%`, `_` and `\` are ordinary characters. For the name, not the SKU, both
+sides are normalized first (data-model.md §Product); a `q` with nothing left then matches no name.
 
 **Answer.** `{ data: VendorProductSummary[], links, meta }`, the usual paginator. `meta.counts` is
 `{ all, active, draft, archived, low_stock, sold_out }` (integers): how many of the store's products
